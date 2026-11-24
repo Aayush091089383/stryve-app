@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import 'forgot_password_page.dart';
 import 'home_page.dart';
+import 'registration_otp_dialog.dart';
 import 'role_selection_page.dart';
 import 'student.dart';
 import 'config/environment.dart';
@@ -302,7 +304,29 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
 
-                const SizedBox(height: 20),
+                const SizedBox(height: 8),
+
+                // FORGOT PASSWORD
+                TextButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ForgotPasswordPage(),
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    'Forgot password?',
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: GlassColors.primaryBlue,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 8),
 
                 // REGISTER
                 TextButton(
@@ -337,10 +361,14 @@ class _LoginPageState extends State<LoginPage> {
 // ============================================================
 
 class StudentRegisterPage extends StatefulWidget {
-  const StudentRegisterPage({super.key, this.client});
+  const StudentRegisterPage({super.key, this.client, this.service});
 
   /// Optional injectable HTTP client (tests); defaults to a real client.
   final http.Client? client;
+
+  /// Optional injected auth service (tests); defaults to one that shares
+  /// [_client] so a single injected client covers every call.
+  final AuthService? service;
 
   @override
   State<StudentRegisterPage> createState() => _StudentRegisterPageState();
@@ -350,6 +378,11 @@ class _StudentRegisterPageState extends State<StudentRegisterPage> {
   http.Client? _ownedClient;
 
   http.Client get _client => widget.client ?? (_ownedClient ??= http.Client());
+
+  AuthService? _ownedService;
+
+  AuthService get _service =>
+      widget.service ?? (_ownedService ??= AuthService(client: _client));
 
   /// Wait this long after the last keystroke before asking the backend.
   ///
@@ -547,58 +580,73 @@ class _StudentRegisterPageState extends State<StudentRegisterPage> {
       return;
     }
 
+    // ----------------------------------------------------------
+    // EMAIL VERIFICATION CODE
+    // ----------------------------------------------------------
+    //
+    // The code is requested first: until one is on its way there is nothing
+    // for the dialog to collect, so a refused request stays on the form.
+
     setState(() {
       isLoading = true;
     });
 
-    try {
-      final response = await _client.post(
-        Uri.parse('${Environment.backendUrl}/register'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'roll_number': rollNumberController.text.trim(),
-          'email': email,
-          'password': password,
-          'confirm_password': confirmPassword,
-        }),
+    final otpOutcome = await _service.requestRegistrationOtp(email);
+    if (!mounted) return;
+
+    setState(() {
+      isLoading = false;
+    });
+
+    if (otpOutcome != RegistrationOtpOutcome.success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(RegistrationOtpDialog.messageFor(otpOutcome))),
       );
+      return;
+    }
 
-      final data = jsonDecode(response.body);
+    final result = await showDialog<RegistrationResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => RegistrationOtpDialog(
+        email: email,
+        service: _service,
+        onRegister: (otp) => _service.registerStudent(
+          rollNumber: rollNumber,
+          email: email,
+          password: password,
+          confirmPassword: confirmPassword,
+          emailOtp: otp,
+        ),
+      ),
+    );
 
-      if (!mounted) return;
+    if (!mounted || result == null) return;
 
-      if (response.statusCode == 201) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              data['message'] ?? 'Registration submitted for approval',
-            ),
-          ),
-        );
-        if (mounted) {
-          Navigator.pop(context);
-        }
-      } else {
-        final message =
-            data['message'] ?? data['detail'] ?? 'Registration failed';
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
-      }
-    } catch (e) {
-      if (!mounted) return;
+    if (result.outcome == RegistrationOutcome.registered) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Could not connect to Stryve server. Please check your internet connection and try again.',
+            result.message.isEmpty
+                ? 'Registration submitted for approval'
+                : result.message,
           ),
         ),
       );
-    } finally {
-      if (mounted) {
-        setState(() {
-          isLoading = false;
-        });
-      }
+      Navigator.pop(context);
+      return;
+    }
+
+    // A code problem kept the dialog open and was already explained there.
+    // Anything else closed it, so report it the way this form always has.
+    if (result.outcome == RegistrationOutcome.failed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.message.isEmpty ? 'Registration failed' : result.message,
+          ),
+        ),
+      );
     }
   }
 

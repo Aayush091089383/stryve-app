@@ -4,6 +4,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -67,8 +68,52 @@ class Student(Base):
     # must log in again to get a new token.
     token_expires_at = Column(DateTime, nullable=True)
 
+    # Phone number used for OTP sign-in, and whether an OTP has proven the
+    # student owns it. NULL phone_number = no phone on the account yet.
+    phone_number = Column(String, nullable=True)
+    is_phone_verified = Column(Boolean, default=False)
+
+    # Whether an e-mail OTP has proven the student owns this address. Stays
+    # False while REQUIRE_EMAIL_OTP_ON_REGISTER is off, so the column is
+    # additive and older accounts are simply unverified.
+    email_verified = Column(Boolean, default=False)
+
     # Relationship to teacher who approved/rejected
     approver = relationship("Teacher", back_populates="approved_students")
+
+
+class EmailOtpCode(Base):
+    """One live e-mail code for one (address, purpose) pair.
+
+    ``code_hash`` is an HMAC-SHA256 of the code keyed with ``SECRET_KEY`` - the
+    code itself is never stored, so a database dump cannot be typed back in.
+    The purpose is part of the hash and of the lookup, so a code issued to
+    verify an address can never be replayed to reset a password.
+
+    A row exists only while a code is pending: ``otp_service`` deletes it on
+    success, on the fifth wrong attempt, when it expires, and when a newer code
+    replaces it. There is at most one live row per (email, purpose).
+    """
+
+    __tablename__ = "email_otp_codes"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Lowercased by otp_service, so one address has exactly one identity.
+    email = Column(String, nullable=False)
+
+    # "register" | "reset" | ... - never used across purposes.
+    purpose = Column(String, nullable=False)
+
+    code_hash = Column(String, nullable=False)
+
+    expires_at = Column(DateTime, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False)
+
+    __table_args__ = (
+        Index("ix_email_otp_codes_email_purpose", "email", "purpose"),
+    )
 
 
 class Teacher(Base):
@@ -96,6 +141,20 @@ class Teacher(Base):
     token = Column(String, unique=True, index=True, nullable=True)
 
     token_expires_at = Column(DateTime, nullable=True)
+
+    # Phone number used for OTP sign-in, and whether an OTP has proven the
+    # account owns it. Kept apart from the admin-editable ``phone`` contact
+    # column above: that one is directory data, this one is a login identity.
+    phone_number = Column(String, nullable=True)
+    is_phone_verified = Column(Boolean, default=False)
+
+    # Personal address a teacher proved they own with a "teacher_bind" e-mail
+    # code. The account's login address (teacherN@stryve.edu) is not a real
+    # mailbox, so password changes use this one instead. While a bind is
+    # pending it holds the requested address with ``email_verified`` False;
+    # nothing may treat it as usable until the code has been confirmed.
+    personal_email = Column(String, nullable=True)
+    email_verified = Column(Boolean, default=False)
 
     created_at = Column(DateTime, nullable=False)
 

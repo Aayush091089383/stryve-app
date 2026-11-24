@@ -1,11 +1,13 @@
 /// One claimed free period, from `GET /student/schedule-changes`.
 ///
 /// The backend already scopes the list to today's claims for the student's own
-/// division and batch (whole-division claims included), so this model never
-/// filters anything itself: what it receives is what the student should see.
+/// division and batch (whole-division claims included). A list held in memory
+/// can still outlive its day (a failed refresh keeps the last good list), so
+/// [isForDay] lets the card drop a change that belongs to another date.
 class ScheduleChange {
   const ScheduleChange({
     required this.id,
+    this.date = '',
     required this.day,
     required this.time,
     this.subject,
@@ -17,6 +19,11 @@ class ScheduleChange {
   });
 
   final int id;
+
+  /// The claim's date on the college clock, `YYYY-MM-DD`. Empty when talking
+  /// to a backend that predates the field.
+  final String date;
+
   final String day;
 
   /// The printed pair, e.g. "10:15 - 11:15" (24-hour, as on the sheet).
@@ -51,17 +58,34 @@ class ScheduleChange {
 
   bool get isWholeDivision => batch.trim().isEmpty;
 
+  /// True when this change is for [weekday] ([isoDate], `YYYY-MM-DD`).
+  ///
+  /// A change whose recorded date or weekday is not today's is history and
+  /// must not be advertised, however it reached the list. An absent value
+  /// (older backend) is not held against it.
+  bool isForDay(String weekday, String isoDate) {
+    if (date.isNotEmpty && date != isoDate) return false;
+    if (day.isNotEmpty && day != weekday) return false;
+    return true;
+  }
+
   factory ScheduleChange.fromJson(Map<String, dynamic> json) {
     final subject = (json['subject'] as String?)?.trim();
     final cancelled = (json['cancelled_subject'] as String?)?.trim();
+    // A backend that predates `cancelled_subject` used `subject` for both, so
+    // it is the fallback there. When the key is present - even as null - the
+    // server has spoken: a claimed free period with nothing cancelled keeps a
+    // null cancelled subject, and the card shows the class being taken instead.
+    final hasCancelledField = json.containsKey('cancelled_subject');
     return ScheduleChange(
       id: (json['id'] as num?)?.toInt() ?? 0,
+      date: (json['date'] as String?)?.trim() ?? '',
       day: (json['day'] as String?)?.trim() ?? '',
       time: (json['time'] as String?)?.trim() ?? '',
       subject: subject == null || subject.isEmpty ? null : subject,
-      cancelledSubject: cancelled == null || cancelled.isEmpty
-          ? (subject == null || subject.isEmpty ? null : subject)
-          : cancelled,
+      cancelledSubject: hasCancelledField
+          ? (cancelled == null || cancelled.isEmpty ? null : cancelled)
+          : (subject == null || subject.isEmpty ? null : subject),
       division: (json['division'] as String?)?.trim() ?? '',
       batch: (json['batch'] as String?)?.trim() ?? '',
       claimedByName: (json['claimed_by_name'] as String?)?.trim() ?? '',

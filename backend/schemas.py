@@ -14,6 +14,11 @@ class StudentRegister(BaseModel):
     password: str
     confirm_password: str
 
+    # Optional while e-mail verification is being rolled out: only required when
+    # the server sets REQUIRE_EMAIL_OTP_ON_REGISTER. A code is bound to the
+    # "register" purpose, so a reset code is never accepted here.
+    email_otp: str | None = None
+
     @field_validator("password")
     @classmethod
     def password_min_length(cls, v: str) -> str:
@@ -62,6 +67,100 @@ class TokenResponse(BaseModel):
 class TeacherLogin(BaseModel):
     email: EmailStr
     password: str
+
+
+class EmailOtpRequest(BaseModel):
+    """Ask for a one-time code by e-mail (registration verification).
+
+    The address is validated exactly like registration does it, so the two
+    routes cannot disagree about what a usable address looks like.
+    """
+
+    email: EmailStr
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Ask for a password-reset code. Same validation as registration."""
+
+    email: EmailStr
+
+
+class PasswordResetRequest(BaseModel):
+    """The code the student received plus the password they want instead."""
+
+    email: EmailStr
+    otp: str
+    new_password: str
+
+    @field_validator("otp")
+    @classmethod
+    def usable_code(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Code is required")
+        if len(cleaned) > 12:
+            raise ValueError("Code is too long")
+        return cleaned
+
+    @field_validator("new_password")
+    @classmethod
+    def password_min_length(cls, v: str) -> str:
+        # Same rule as StudentRegister: the server never relies on the client.
+        if len(v) < 6:
+            raise ValueError("Password must be at least 6 characters")
+        return v
+
+
+class EmailOtpVerify(BaseModel):
+    """The code a teacher received for the address they want to bind.
+
+    The address itself is already on the account as a pending value, so the
+    code alone is enough and a caller cannot redirect a code to another inbox.
+    """
+
+    otp: str
+
+    @field_validator("otp")
+    @classmethod
+    def usable_code(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Code is required")
+        if len(cleaned) > 12:
+            raise ValueError("Code is too long")
+        return cleaned
+
+
+class ChangePasswordRequest(BaseModel):
+    """A logged-in password change: current password, e-mail code, new one."""
+
+    current_password: str
+    otp: str
+    new_password: str
+
+    @field_validator("otp")
+    @classmethod
+    def usable_code(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            raise ValueError("Code is required")
+        if len(cleaned) > 12:
+            raise ValueError("Code is too long")
+        return cleaned
+
+    @field_validator("new_password")
+    @classmethod
+    def password_min_length(cls, v: str) -> str:
+        # Same rule as StudentRegister: the server never relies on the client.
+        if len(v) < 6:
+            raise ValueError("Password must be at least 6 characters")
+        return v
+
+
+class TeacherEmailBindRequest(BaseModel):
+    """The personal address a teacher wants to prove they own."""
+
+    personal_email: EmailStr
 
 
 class TeacherTokenResponse(BaseModel):

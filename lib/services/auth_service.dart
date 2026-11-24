@@ -6,6 +6,66 @@ import 'package:http/http.dart' as http;
 import '../config/environment.dart';
 import '../student.dart';
 
+/// Outcome of a forgot-password request or reset.
+///
+/// Deliberately coarse: the UI maps each value to one fixed sentence, so a
+/// backend detail can never echo a code, a password or whether an account
+/// exists.
+enum PasswordResetOutcome {
+  success,
+
+  /// Wrong or expired code, or an unknown address (the backend answers both
+  /// with the same generic 400).
+  wrongCode,
+  weakPassword,
+  rateLimited,
+  mailUnavailable,
+  networkError,
+  unknownError,
+}
+
+/// Outcome of asking the backend to email a registration code.
+///
+/// Same coarse style as [PasswordResetOutcome]: the UI owns the sentence, so a
+/// backend detail can never surface here.
+enum RegistrationOtpOutcome {
+  success,
+  rateLimited,
+  mailUnavailable,
+  networkError,
+
+  /// Any other status (an unexpected 5xx, for example).
+  unknownError,
+}
+
+/// What `POST /register` reported.
+enum RegistrationOutcome {
+  /// 200/201: the account request was created.
+  registered,
+
+  /// 400 from the code check: a wrong or expired code, or none at all.
+  wrongCode,
+  rateLimited,
+  mailUnavailable,
+  networkError,
+
+  /// Any other refusal (duplicate roll number, ineligible student, ...).
+  /// [RegistrationResult.message] carries the backend's own wording, which the
+  /// registration form already shows.
+  failed,
+}
+
+/// What `POST /register` reported, with the backend's own message for the
+/// outcomes where the form shows it.
+class RegistrationResult {
+  const RegistrationResult(this.outcome, {this.message = ''});
+
+  final RegistrationOutcome outcome;
+
+  /// Backend `message`/`detail`; never a code or a password.
+  final String message;
+}
+
 class AuthService {
   static const _storage = FlutterSecureStorage();
 
@@ -216,6 +276,201 @@ class AuthService {
 
     await clearAuthData();
     return revoked;
+  }
+
+  // ==========================================================
+  // PASSWORD RESET (email OTP)
+  // ==========================================================
+  //
+  // Both routes are unauthenticated and neither returns a session: they only
+  // report what happened. The code and the new password travel in the request
+  // body and are never logged, stored or returned here.
+
+  /// Ask the backend to email a 6-digit reset code.
+  ///
+  /// The backend answers 200 whether or not the address has an account, so the
+  /// caller must show the same neutral message either way.
+  Future<PasswordResetOutcome> requestPasswordReset(String email) {
+    return _postPasswordReset('/auth/forgot-password/request', {
+      'email': email.trim(),
+    });
+  }
+
+  /// Finish the reset with the emailed [otp] and the new password.
+  Future<PasswordResetOutcome> resetPassword(
+    String email,
+    String otp,
+    String newPassword,
+  ) {
+    return _postPasswordReset('/auth/forgot-password/reset', {
+      'email': email.trim(),
+      'otp': otp.trim(),
+      'new_password': newPassword,
+    });
+  }
+
+  Future<PasswordResetOutcome> _postPasswordReset(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final httpClient = client ?? http.Client();
+    final shouldCloseClient = client == null;
+
+    try {
+      final response = await httpClient.post(
+        Uri.parse('${Environment.backendUrl}$path'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(body),
+      );
+
+      switch (response.statusCode) {
+        case 200:
+        case 201:
+          return PasswordResetOutcome.success;
+        case 400:
+          return PasswordResetOutcome.wrongCode;
+        case 422:
+          return PasswordResetOutcome.weakPassword;
+        case 429:
+          return PasswordResetOutcome.rateLimited;
+        case 503:
+          return PasswordResetOutcome.mailUnavailable;
+        default:
+          return PasswordResetOutcome.unknownError;
+      }
+    } catch (e) {
+      // Unreachable server, DNS failure or timeout. The exception text is not
+      // surfaced: some HTTP client messages quote the request body.
+      return PasswordResetOutcome.networkError;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  // ==========================================================
+  // REGISTRATION (email OTP)
+  // ==========================================================
+  //
+  // The code is bound to the "register" purpose on the server and is spent
+  // only by a registration that otherwise succeeds. It travels in the request
+  // body and is never logged, stored or echoed here.
+
+  /// Ask the backend to email a 6-digit code for [email] before registering.
+  ///
+  /// The route answers 200 whether or not the address is already registered,
+  /// so success only means "a code may be on its way".
+  Future<RegistrationOtpOutcome> requestRegistrationOtp(String email) async {
+    final httpClient = client ?? http.Client();
+    final shouldCloseClient = client == null;
+
+    try {
+      final response = await httpClient.post(
+        Uri.parse('${Environment.backendUrl}/auth/register-otp/request'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email.trim()}),
+      );
+
+      switch (response.statusCode) {
+        case 200:
+        case 201:
+          return RegistrationOtpOutcome.success;
+        case 429:
+          return RegistrationOtpOutcome.rateLimited;
+        case 503:
+          return RegistrationOtpOutcome.mailUnavailable;
+        default:
+          return RegistrationOtpOutcome.unknownError;
+      }
+    } catch (e) {
+      // Unreachable server, DNS failure or timeout. The exception text is not
+      // surfaced: some HTTP client messages quote the request body.
+      return RegistrationOtpOutcome.networkError;
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// `POST /register`, with the emailed [emailOtp] when the form collected
+  /// one.
+  ///
+  /// The backend ignores the field while REQUIRE_EMAIL_OTP_ON_REGISTER is off
+  /// and requires it when on, so the client always sends the code it has.
+  Future<RegistrationResult> registerStudent({
+    required String rollNumber,
+    required String email,
+    required String password,
+    required String confirmPassword,
+    String? emailOtp,
+  }) async {
+    final httpClient = client ?? http.Client();
+    final shouldCloseClient = client == null;
+
+    try {
+      final response = await httpClient.post(
+        Uri.parse('${Environment.backendUrl}/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'roll_number': rollNumber.trim(),
+          'email': email.trim(),
+          'password': password,
+          'confirm_password': confirmPassword,
+          if (emailOtp != null) 'email_otp': emailOtp.trim(),
+        }),
+      );
+
+      final data = _decodeObject(response.body);
+      final message = (data?['message'] ?? data?['detail'] ?? '').toString();
+
+      switch (response.statusCode) {
+        case 200:
+        case 201:
+          return RegistrationResult(
+            RegistrationOutcome.registered,
+            message: message,
+          );
+        case 400:
+          // The code check runs last on the server and is the only 400 that
+          // names a code; a password or eligibility 400 is a form problem.
+          if (emailOtp != null && message.toLowerCase().contains('code')) {
+            return const RegistrationResult(RegistrationOutcome.wrongCode);
+          }
+          return RegistrationResult(
+            RegistrationOutcome.failed,
+            message: message,
+          );
+        case 429:
+          return const RegistrationResult(RegistrationOutcome.rateLimited);
+        case 503:
+          return const RegistrationResult(RegistrationOutcome.mailUnavailable);
+        default:
+          return RegistrationResult(
+            RegistrationOutcome.failed,
+            message: message,
+          );
+      }
+    } catch (e) {
+      return const RegistrationResult(RegistrationOutcome.networkError);
+    } finally {
+      if (shouldCloseClient) {
+        httpClient.close();
+      }
+    }
+  }
+
+  /// The JSON object a response carries, or null when the body is not one
+  /// (a proxy page, an HTML error, an empty body).
+  static Map<String, dynamic>? _decodeObject(String body) {
+    if (body.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(body);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   /// Save profile photo path

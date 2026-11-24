@@ -12,78 +12,53 @@ import 'utils/teacher_api.dart';
 
 /// A faculty row exactly as the backend has it.
 ///
-/// Every field except the short code can be null: the official timetable only
-/// prints initials, so the screen must be able to say "Not available" instead
-/// of showing an invented name, e-mail or office.
+/// The finder shows the printed faculty code and only the optional details the
+/// teacher actually saved. The full name, department and login e-mail are never
+/// displayed, so they are not parsed here at all.
 class FacultyRecord {
   const FacultyRecord({
     required this.id,
-    required this.shortCode,
-    required this.displayName,
-    this.fullName,
-    this.department,
-    this.email,
-    this.office,
+    required this.facultyCode,
+    this.displaySubject,
+    this.location,
     this.phone,
+    this.gmail,
+    this.cabinNumber,
     this.roleNote,
     this.isVerified = false,
-    this.subjects = const [],
   });
 
   final int id;
-  final String shortCode;
-  final String displayName;
-  final String? fullName;
-  final String? department;
-  final String? email;
-  final String? office;
+  final String facultyCode;
+
+  /// The single short badge ("BEE"), never the long course code.
+  final String? displaySubject;
+
+  /// "In Class: M308", "Cabin: B-204" or "Not in cabin", resolved server-side.
+  final String? location;
+
   final String? phone;
+  final String? gmail;
+  final String? cabinNumber;
   final String? roleNote;
   final bool isVerified;
-  final List<FacultySubject> subjects;
 
   factory FacultyRecord.fromJson(Map<String, dynamic> json) {
-    final rawSubjects = json['subjects'];
+    String? text(Object? value) {
+      final trimmed = value?.toString().trim() ?? '';
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
     return FacultyRecord(
       id: json['id'] as int,
-      shortCode: (json['short_code'] as String?)?.trim() ?? '',
-      displayName: (json['display_name'] as String?)?.trim() ?? '',
-      fullName: (json['full_name'] as String?)?.trim(),
-      department: (json['department'] as String?)?.trim(),
-      email: (json['email'] as String?)?.trim(),
-      office: (json['office'] as String?)?.trim(),
-      phone: (json['phone'] as String?)?.trim(),
-      roleNote: (json['role_note'] as String?)?.trim(),
+      facultyCode: text(json['faculty_code']) ?? text(json['short_code']) ?? '',
+      displaySubject: text(json['display_subject']),
+      location: text(json['location']),
+      phone: text(json['phone']),
+      gmail: text(json['gmail']),
+      cabinNumber: text(json['cabin_number']),
+      roleNote: text(json['role_note']),
       isVerified: json['is_verified'] as bool? ?? false,
-      subjects: rawSubjects is List
-          ? rawSubjects
-                .whereType<Map<String, dynamic>>()
-                .map(FacultySubject.fromJson)
-                .toList()
-          : const [],
-    );
-  }
-}
-
-class FacultySubject {
-  const FacultySubject({
-    required this.name,
-    required this.shortName,
-    this.code,
-    this.kind = 'theory',
-  });
-
-  final String name;
-  final String shortName;
-  final String? code;
-  final String kind;
-
-  factory FacultySubject.fromJson(Map<String, dynamic> json) {
-    return FacultySubject(
-      name: (json['name'] as String?)?.trim() ?? '',
-      shortName: (json['short_name'] as String?)?.trim() ?? '',
-      code: (json['code'] as String?)?.trim(),
-      kind: (json['kind'] as String?)?.trim() ?? 'theory',
     );
   }
 }
@@ -339,6 +314,12 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
   }
 
   Widget _buildCard(FacultyRecord record) {
+    final subject = record.displaySubject;
+    final location = record.location;
+    final phone = record.phone;
+    final gmail = record.gmail;
+    final roleNote = record.roleNote;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GlassCard(
@@ -347,43 +328,19 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // The printed code IS the heading; there is no name and no
+            // "Faculty code X" line repeating it.
             Row(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: GlassColors.primaryBlue.withValues(
-                    alpha: 0.15,
-                  ),
-                  child: Text(
-                    record.shortCode.isEmpty ? '?' : record.shortCode[0],
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: GlassColors.primaryBlue,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        record.displayName,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: GlassColors.headingOf(context),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        record.roleNote ?? 'Faculty code ${record.shortCode}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: GlassColors.secondaryTextOf(context),
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    record.facultyCode.isEmpty ? '?' : record.facultyCode,
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: GlassColors.headingOf(context),
+                    ),
                   ),
                 ),
                 if (record.isVerified)
@@ -394,54 +351,51 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
-            _buildRow('Full name', record.fullName),
-            _buildRow('Department', record.department),
-            _buildRow('Office', record.office),
-            _buildRow('Email', record.email),
-            _buildRow('Phone', record.phone),
-            if (record.subjects.isNotEmpty) ...[
-              const SizedBox(height: 8),
+            if (roleNote != null) ...[
+              const SizedBox(height: 2),
               Text(
-                'Subjects',
+                roleNote,
                 style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: GlassColors.headingOf(context),
+                  fontSize: 12,
+                  color: GlassColors.secondaryTextOf(context),
                 ),
               ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: record.subjects
-                    .map(
-                      (subject) => Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: GlassColors.primaryBlue.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: GlassColors.borderOf(context)
-                                .withValues(alpha: 0.6),
-                          ),
-                        ),
-                        child: Text(
-                          subject.code == null
-                              ? subject.shortName
-                              : '${subject.shortName} · ${subject.code}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: GlassColors.headingOf(context),
-                          ),
-                        ),
-                      ),
-                    )
-                    .toList(),
+            ],
+            if (location != null) ...[
+              const SizedBox(height: 10),
+              _buildRow(
+                Icons.place_outlined,
+                'Location',
+                location,
+                emphasise: true,
+              ),
+            ],
+            // Phone and Gmail are only rows when the teacher saved a value.
+            if (phone != null) _buildRow(Icons.phone_outlined, 'Phone', phone),
+            if (gmail != null)
+              _buildRow(Icons.mail_outline_rounded, 'Gmail', gmail),
+            if (subject != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: GlassColors.primaryBlue.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: GlassColors.borderOf(context).withValues(alpha: 0.6),
+                  ),
+                ),
+                child: Text(
+                  subject,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: GlassColors.headingOf(context),
+                  ),
+                ),
               ),
             ],
           ],
@@ -450,17 +404,21 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
     );
   }
 
-  Widget _buildRow(String label, String? value) {
-    // "Not available" is shown instead of a fabricated value.
-    final display = (value == null || value.isEmpty) ? 'Not available' : value;
-
+  Widget _buildRow(
+    IconData icon,
+    String label,
+    String value, {
+    bool emphasise = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Icon(icon, size: 14, color: GlassColors.secondaryTextOf(context)),
+          const SizedBox(width: 6),
           SizedBox(
-            width: 96,
+            width: 64,
             child: Text(
               label,
               style: TextStyle(
@@ -471,15 +429,11 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
           ),
           Expanded(
             child: Text(
-              display,
+              value,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: value == null || value.isEmpty
-                    ? FontWeight.w400
-                    : FontWeight.w600,
-                color: value == null || value.isEmpty
-                    ? GlassColors.disabledOf(context)
-                    : GlassColors.headingOf(context),
+                fontWeight: emphasise ? FontWeight.w600 : FontWeight.w500,
+                color: GlassColors.headingOf(context),
               ),
             ),
           ),

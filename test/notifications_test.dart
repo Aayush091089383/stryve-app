@@ -142,6 +142,10 @@ class FakeTray implements SystemNotifications {
   Future<void> show(String title, String body) async {
     shown.add('$title|$body');
   }
+
+  @override
+  Future<void> showScheduleChange(String title, String body) =>
+      show(title, body);
 }
 
 Future<void> pumpHome(

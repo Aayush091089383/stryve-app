@@ -21,6 +21,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:stryve/login_page.dart';
+import 'package:stryve/registration_otp_dialog.dart';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -185,7 +186,7 @@ void main() {
       expect(find.textContaining('wait for lookup to complete'), findsOneWidget);
     });
 
-    testWidgets('a completed lookup sends only roll number, email and password', (
+    testWidgets('a completed lookup sends the form plus the verification code', (
       tester,
     ) async {
       useTallViewport(tester);
@@ -193,11 +194,18 @@ void main() {
         if (request.url.path.startsWith('/students/lookup')) {
           return json200(lookupBody());
         }
-        return json200({
-          'message': 'Registration submitted for approval',
-          'student_id': 12,
-          'status': 'pending',
-        });
+        if (request.url.path == '/auth/register-otp/request') {
+          return json200({'message': 'If this address can be used, a code has been sent'});
+        }
+        return http.Response(
+          jsonEncode({
+            'message': 'Registration submitted for approval',
+            'student_id': 12,
+            'status': 'pending',
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
       });
       await tester.pumpWidget(wrap(StudentRegisterPage(client: recorder.client)));
 
@@ -210,12 +218,36 @@ void main() {
       await tester.enterText(fields.at(2), 'Campus@2026');
       await tester.enterText(fields.at(3), 'Campus@2026');
       await tester.tap(find.text('SUBMIT FOR APPROVAL'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('Verify your email'), findsOneWidget);
+      expect(
+        recorder.registerRequests,
+        isEmpty,
+        reason: 'no account is requested before the code is entered',
+      );
+
+      final otpField = find.descendant(
+        of: find.byType(RegistrationOtpDialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(otpField, '123456');
+      await tester.tap(find.text('Verify and register'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(recorder.registerRequests.length, 1);
       final body = jsonDecode(recorder.registerRequests.single.body) as Map<String, dynamic>;
-      expect(body.keys.toSet(), {'roll_number', 'email', 'password', 'confirm_password'});
+      expect(body.keys.toSet(), {
+        'roll_number',
+        'email',
+        'password',
+        'confirm_password',
+        'email_otp',
+      });
       expect(body['roll_number'], '7');
+      expect(body['email_otp'], '123456');
       expect(
         jsonEncode(body),
         isNot(contains(kMaskedName)),
@@ -307,7 +339,7 @@ void main() {
       expect(find.text('Verified Student Details'), findsNothing);
     });
 
-    testWidgets('a failed registration connection shows a message and keeps the page', (
+    testWidgets('a failed code request shows a message, keeps the page and sends no registration', (
       tester,
     ) async {
       useTallViewport(tester);
@@ -328,17 +360,23 @@ void main() {
       await tester.enterText(fields.at(2), 'Campus@2026');
       await tester.enterText(fields.at(3), 'Campus@2026');
       await tester.tap(find.text('SUBMIT FOR APPROVAL'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-      expect(recorder.registerRequests.length, 1);
+      expect(recorder.registerRequests, isEmpty);
       expect(
-        find.textContaining('Could not connect to Stryve server'),
+        find.text("Can't reach the server. Check your connection."),
         findsOneWidget,
       );
       expect(
         find.text('Create Student Account'),
         findsOneWidget,
         reason: 'a network error must not pop the registration page',
+      );
+      expect(
+        find.text('Verify your email'),
+        findsNothing,
+        reason: 'with no code on its way the dialog would only strand the student',
       );
     });
   });

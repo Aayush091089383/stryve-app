@@ -262,6 +262,7 @@ class _HomePageState extends State<HomePage> {
         return _HomeTab(
           student: widget.student,
           client: widget.client,
+          systemNotifications: _notificationsPresenter,
           bottomInset: _navInset,
           onOpenAttendance: () => _select(2),
           onRefreshNotifications: () => _fetchNotifications(alert: false),
@@ -465,6 +466,7 @@ class _HomeTab extends StatefulWidget {
   const _HomeTab({
     required this.student,
     this.client,
+    this.systemNotifications,
     this.bottomInset = 0,
     this.onOpenAttendance,
     this.onRefreshNotifications,
@@ -482,6 +484,11 @@ class _HomeTab extends StatefulWidget {
 
   /// Optional injected HTTP client, for tests only.
   final http.Client? client;
+
+  /// The system-tray presenter, shared with the bell so both alerts stay in
+  /// one place. Null only when the tab is built without a HomePage (tests),
+  /// in which case a local presenter is created.
+  final SystemNotifications? systemNotifications;
 
   /// Room the floating nav bar (plus the system inset it is lifted by) needs
   /// under the content. Passed in because the body's `MediaQuery` has the
@@ -503,6 +510,16 @@ class _HomeTabState extends State<_HomeTab> {
   List<TimetableEntry> _today = const [];
   http.Client? _ownedClient;
   http.Client get _client => widget.client ?? (_ownedClient ??= http.Client());
+
+  /// The tray alert presenter; best effort, the card is the durable surface.
+  SystemNotifications? _ownedNotifications;
+  SystemNotifications get _notifications =>
+      widget.systemNotifications ??
+      (_ownedNotifications ??= LocalSystemNotifications());
+
+  /// Claim ids already announced in the tray this launch, so a refresh (or the
+  /// minute tick) never repeats an alert for the same claim.
+  final Set<int> _announcedChangeIds = <int>{};
 
   /// The day the current [_today] list was fetched for. Used to notice the
   /// clock crossing midnight while the app stays open.
@@ -539,6 +556,24 @@ class _HomeTabState extends State<_HomeTab> {
     'Sunday',
   ];
 
+  /// `YYYY-MM-DD` on the device clock, the form the API dates changes with.
+  static String _isoDate(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}-'
+      '${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+
+  /// The changes that still belong on screen: today's, never a claim from an
+  /// earlier day. A failed refresh deliberately keeps the last good list, so
+  /// this is what stops that list from advertising yesterday's free period.
+  List<ScheduleChange> get _liveChanges {
+    final now = DateTime.now();
+    final weekday = _dayNames[now.weekday - 1];
+    final isoDate = _isoDate(now);
+    return _scheduleChanges
+        .where((change) => change.isForDay(weekday, isoDate))
+        .toList();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -553,13 +588,24 @@ class _HomeTabState extends State<_HomeTab> {
   void _onMinuteTick() {
     if (!mounted) return;
 
+    final now = DateTime.now();
+    final todayName = _dayNames[now.weekday - 1];
+
     // Stay on the right day: a device left on Home overnight would otherwise
     // keep yesterday's rows and call them "caught up".
-    final todayName = _dayNames[DateTime.now().weekday - 1];
     if (_scheduleDay != null && _scheduleDay != todayName) {
       _fetchToday();
-      // Claims are day-scoped too: a phone left open overnight must not keep
-      // yesterday's changes on screen.
+      // Claims are day-scoped too: drop yesterday's at once, so the card never
+      // waits on the network to stop advertising them.
+      setState(() => _scheduleChanges = _liveChanges);
+      _fetchScheduleChanges();
+      return;
+    }
+
+    // A change from another day is history, not a live schedule change.
+    final live = _liveChanges;
+    if (live.length != _scheduleChanges.length) {
+      setState(() => _scheduleChanges = live);
       _fetchScheduleChanges();
       return;
     }
@@ -567,7 +613,7 @@ class _HomeTabState extends State<_HomeTab> {
     // A claim whose period has passed must stop advertising itself even when
     // the app has been open since the morning. The backend drops it on the
     // next request; this only nudges the stale copy.
-    if (_scheduleChanges.any((change) => _hasEnded(change.time, DateTime.now()))) {
+    if (_scheduleChanges.any((change) => _hasEnded(change.time, now))) {
       _fetchScheduleChanges();
     }
 
@@ -736,6 +782,8 @@ class _HomeTabState extends State<_HomeTab> {
 
       if (response.statusCode != 200) {
         setState(() {
+          // Keep the last good list, but never an entry from another day.
+          _scheduleChanges = _liveChanges;
           _changesError =
               'Could not load schedule updates (${response.statusCode}).';
           _isLoadingChanges = false;
@@ -745,12 +793,21 @@ class _HomeTabState extends State<_HomeTab> {
 
       final decoded = jsonDecode(response.body);
       final raw = decoded is Map<String, dynamic> ? decoded['changes'] : null;
+      final now = DateTime.now();
+      final weekday = _dayNames[now.weekday - 1];
+      final isoDate = _isoDate(now);
       final changes = raw is List
           ? raw
                 .whereType<Map<String, dynamic>>()
                 .map(ScheduleChange.fromJson)
+                // The endpoint only returns today's claims; this keeps an
+                // older or misbehaving backend from putting another day on
+                // the card as well.
+                .where((change) => change.isForDay(weekday, isoDate))
                 .toList()
           : <ScheduleChange>[];
+
+      _announceChanges(changes);
 
       setState(() {
         _scheduleChanges = changes;
@@ -760,9 +817,31 @@ class _HomeTabState extends State<_HomeTab> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
+        _scheduleChanges = _liveChanges;
         _changesError = 'Could not connect to Stryve server.';
         _isLoadingChanges = false;
       });
+    }
+  }
+
+  /// Raises one tray alert per claimed period this launch has not announced.
+  ///
+  /// The wording is fixed: who claimed it, the subject being taken and the
+  /// slot. A claim whose subject cannot be resolved says so honestly instead of
+  /// inventing one. Deduplicated by claim id, including across refreshes.
+  void _announceChanges(List<ScheduleChange> changes) {
+    for (final change in changes) {
+      // The endpoint already drops ended periods; deduplicating on the id is
+      // what stops the minute tick or a pull-to-refresh from ringing again.
+      if (!_announcedChangeIds.add(change.id)) continue;
+
+      final label = change.claimedByLabel.trim();
+      final who = label.isEmpty ? 'A teacher' : label;
+      final subject = (change.subject ?? '').trim();
+      final body = subject.isEmpty
+          ? 'Free period claimed by $who from ${change.time}'
+          : 'Free period claimed by $who for $subject from ${change.time}';
+      unawaited(_notifications.showScheduleChange('Schedule change', body));
     }
   }
 
@@ -1146,8 +1225,10 @@ class _HomeTabState extends State<_HomeTab> {
   /// empty/error states. It never reports an unreachable server as "no
   /// changes".
   Widget _buildLatestUpdate() {
+    final changes = _liveChanges;
+
     // A refresh keeps the last good list; only a first load shows a spinner.
-    if (_isLoadingChanges && _scheduleChanges.isEmpty) {
+    if (_isLoadingChanges && changes.isEmpty) {
       return const GlassCard(
         padding: EdgeInsets.all(16),
         margin: EdgeInsets.zero,
@@ -1163,7 +1244,7 @@ class _HomeTabState extends State<_HomeTab> {
       );
     }
 
-    if (_changesError != null && _scheduleChanges.isEmpty) {
+    if (_changesError != null && changes.isEmpty) {
       return GlassCard(
         padding: const EdgeInsets.all(16),
         margin: EdgeInsets.zero,
@@ -1198,7 +1279,7 @@ class _HomeTabState extends State<_HomeTab> {
       );
     }
 
-    if (_scheduleChanges.isEmpty) {
+    if (changes.isEmpty) {
       return GlassCard(
         padding: const EdgeInsets.all(16),
         margin: EdgeInsets.zero,
@@ -1259,8 +1340,8 @@ class _HomeTabState extends State<_HomeTab> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${_scheduleChanges.length} Schedule '
-            'Change${_scheduleChanges.length == 1 ? '' : 's'}',
+            '${changes.length} Schedule '
+            'Change${changes.length == 1 ? '' : 's'}',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 16,
@@ -1268,7 +1349,7 @@ class _HomeTabState extends State<_HomeTab> {
             ),
           ),
           const SizedBox(height: 8),
-          for (final change in _scheduleChanges)
+          for (final change in changes)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(
@@ -1291,7 +1372,7 @@ class _HomeTabState extends State<_HomeTab> {
                           change.hasCancelledSubject
                               ? '${subjectLabelFor(change.cancelledSubject!)} '
                                     'is cancelled'
-                              : 'Free period',
+                              : 'Free period claimed',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
@@ -1300,8 +1381,14 @@ class _HomeTabState extends State<_HomeTab> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${change.time} · Claimed by '
-                          '${change.claimedByLabel}',
+                          // Name the subject being taken: "RVS claimed
+                          // 15:15 - 16:15 for FPL". Without it the card could
+                          // only say a period was claimed.
+                          change.hasSubject
+                              ? '${change.claimedByLabel} claimed '
+                                    '${change.time} for ${change.subject}'
+                              : '${change.time} · Claimed by '
+                                    '${change.claimedByLabel}',
                           style: TextStyle(
                             fontSize: 12,
                             color: GlassColors.secondaryTextOf(context),

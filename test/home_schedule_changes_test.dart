@@ -19,7 +19,23 @@ import 'package:http/testing.dart';
 
 import 'package:stryve/home_page.dart';
 import 'package:stryve/services/api_cache.dart';
+import 'package:stryve/services/notification_service.dart';
 import 'package:stryve/student.dart';
+
+/// Records what would have reached the Android tray.
+class FakeTray implements SystemNotifications {
+  final List<(String, String)> alerts = [];
+
+  @override
+  Future<void> show(String title, String body) async {
+    alerts.add((title, body));
+  }
+
+  @override
+  Future<void> showScheduleChange(String title, String body) async {
+    alerts.add((title, body));
+  }
+}
 
 Student scheduleStudent() => Student(
   name: 'AAYUSH SHANTARAM TITAME',
@@ -33,8 +49,27 @@ Student scheduleStudent() => Student(
   token: 'schedule-changes-test-token',
 );
 
+const List<String> weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+String weekdayOf(DateTime day) => weekdays[day.weekday - 1];
+
+String isoOf(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-'
+    '${day.month.toString().padLeft(2, '0')}-'
+    '${day.day.toString().padLeft(2, '0')}';
+
 Map<String, dynamic> changeJson({
   int id = 1,
+  String? day,
+  String? date,
   String time = '10:15 - 11:15',
   String? subject,
   String? cancelledSubject,
@@ -42,7 +77,8 @@ Map<String, dynamic> changeJson({
   String? claimedByCode,
 }) => {
   'id': id,
-  'day': 'Thursday',
+  'date': date ?? isoOf(DateTime.now()),
+  'day': day ?? weekdayOf(DateTime.now()),
   'time': time,
   'subject': subject,
   'cancelled_subject': cancelledSubject,
@@ -61,7 +97,7 @@ http.Response jsonResponse(Object body, [int status = 200]) => http.Response(
 
 http.Response changesResponse(List<Map<String, dynamic>> changes) =>
     jsonResponse({
-      'date': '2026-10-29',
+      'date': isoOf(DateTime.now()),
       'count': changes.length,
       'changes': changes,
       'message': changes.isEmpty
@@ -80,7 +116,11 @@ http.Client scheduleClient(
   return http.Response('[]', 200, headers: {'content-type': 'application/json'});
 });
 
-Future<void> pumpHome(WidgetTester tester, http.Client client) async {
+Future<FakeTray> pumpHome(
+  WidgetTester tester,
+  http.Client client, {
+  FakeTray? tray,
+}) async {
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -88,11 +128,19 @@ Future<void> pumpHome(WidgetTester tester, http.Client client) async {
   // The tabs cache responses by token; keep each test independent.
   ApiCache.clear();
 
+  final presenter = tray ?? FakeTray();
   await tester.pumpWidget(
-    MaterialApp(home: HomePage(student: scheduleStudent(), client: client)),
+    MaterialApp(
+      home: HomePage(
+        student: scheduleStudent(),
+        client: client,
+        systemNotifications: presenter,
+      ),
+    ),
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 50));
+  return presenter;
 }
 
 void main() {
@@ -117,11 +165,14 @@ void main() {
     );
 
     expect(find.text('2 Schedule Changes'), findsOneWidget);
-    // The cancelled class is the headline; the slot and claimant support it.
-    expect(find.text('Free period'), findsOneWidget);
+    // The cancelled class is the headline; the claimant and subject support it.
+    expect(find.text('Free period claimed'), findsOneWidget);
     expect(find.text('Engineering Graphics is cancelled'), findsOneWidget);
     expect(find.text('10:15 - 11:15 · Claimed by SMG'), findsOneWidget);
-    expect(find.text('14:00 - 15:00 · Claimed by SPK'), findsOneWidget);
+    // The subject is named explicitly, and never presented as cancelled when
+    // the claim is for a period that was already free ("FPL" is taught, not
+    // cancelled).
+    expect(find.text('SPK claimed 14:00 - 15:00 for EG'), findsOneWidget);
     expect(find.text('EG — now free period'), findsNothing);
     expect(find.text('Free period (Teacher 1)'), findsNothing);
     expect(find.text('No Schedule Changes'), findsNothing);
@@ -178,16 +229,74 @@ void main() {
   ) async {
     // `cancelled_subject`/`claimed_by_code` absent: the card must still name
     // the class from `subject` and the claimant from `claimed_by_name`.
+    final legacy = changeJson(subject: 'EG', claimedBy: 'Teacher 2')
+      ..remove('cancelled_subject')
+      ..remove('claimed_by_code');
     await pumpHome(
+      tester,
+      scheduleClient((_) async => changesResponse([legacy])),
+    );
+
+    expect(find.text('Engineering Graphics is cancelled'), findsOneWidget);
+    expect(find.text('Teacher 2 claimed 10:15 - 11:15 for EG'), findsOneWidget);
+  });
+
+  testWidgets('a newly seen claim raises one alert naming subject and slot', (
+    tester,
+  ) async {
+    final tray = await pumpHome(
       tester,
       scheduleClient(
         (_) async => changesResponse([
-          changeJson(subject: 'EG', claimedBy: 'Teacher 2'),
+          changeJson(
+            id: 7,
+            time: '15:15 - 16:15',
+            subject: 'FPL',
+            claimedBy: 'S M Gangurde',
+            claimedByCode: 'RVS',
+          ),
         ]),
       ),
     );
 
-    expect(find.text('Engineering Graphics is cancelled'), findsOneWidget);
-    expect(find.text('10:15 - 11:15 · Claimed by Teacher 2'), findsOneWidget);
+    expect(tray.alerts, hasLength(1));
+    expect(tray.alerts.single.$1, 'Schedule change');
+    expect(
+      tray.alerts.single.$2,
+      'Free period claimed by RVS for FPL from 15:15 - 16:15',
+    );
+
+    // Pull-to-refresh fetches the same claim again: it must not ring twice.
+    await tester.fling(
+      find.byType(SingleChildScrollView).first,
+      const Offset(0, 400),
+      1000,
+    );
+    await tester.pumpAndSettle();
+    expect(tray.alerts, hasLength(1));
+  });
+
+  testWidgets('a change from an earlier day is history, never on the card', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final yesterday = now.subtract(const Duration(days: 1));
+
+    await pumpHome(
+      tester,
+      scheduleClient(
+        (_) async => changesResponse([
+          // Yesterday's date wins even when the weekday says today.
+          changeJson(id: 1, day: weekdayOf(now), date: isoOf(yesterday)),
+          // A weekday from another day is enough on its own.
+          changeJson(id: 2, day: weekdayOf(yesterday), date: isoOf(now)),
+        ]),
+      ),
+    );
+
+    expect(find.text('No Schedule Changes'), findsOneWidget);
+    expect(find.byKey(const Key('home_schedule_changes')), findsNothing);
+    expect(find.text('1 Schedule Change'), findsNothing);
+    expect(find.text('2 Schedule Changes'), findsNothing);
   });
 }

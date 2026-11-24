@@ -9,6 +9,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 /// screen that asked for it.
 abstract class SystemNotifications {
   Future<void> show(String title, String body);
+
+  /// Raises an alert about a claimed free period. Defaults to [show] so a fake
+  /// (or a platform with one channel) only needs to implement [show].
+  Future<void> showScheduleChange(String title, String body) =>
+      show(title, body);
 }
 
 /// The Android implementation, backed by `flutter_local_notifications`.
@@ -40,6 +45,26 @@ class LocalSystemNotifications implements SystemNotifications {
     priority: Priority.high,
   );
 
+  /// Schedule changes get their own channel: a student who silences assignment
+  /// alerts should still hear that a period was claimed, and Android's settings
+  /// screen must label the category truthfully.
+  static const AndroidNotificationChannel scheduleChannel =
+      AndroidNotificationChannel(
+        'stryve_schedule',
+        'Schedule changes',
+        description: 'Tells you when a teacher claims a free period',
+        importance: Importance.high,
+      );
+
+  static const AndroidNotificationDetails _scheduleDetails =
+      AndroidNotificationDetails(
+        'stryve_schedule',
+        'Schedule changes',
+        channelDescription: 'Tells you when a teacher claims a free period',
+        importance: Importance.high,
+        priority: Priority.high,
+      );
+
   /// A tray id for each alert. Android replaces an alert with the same id, so
   /// using the clock keeps two uploads in one session from collapsing into one.
   int _nextId = 0;
@@ -61,6 +86,7 @@ class LocalSystemNotifications implements SystemNotifications {
             AndroidFlutterLocalNotificationsPlugin
           >();
       await android?.createNotificationChannel(channel);
+      await android?.createNotificationChannel(scheduleChannel);
       // Android 13+ asks the user at runtime; on older releases this is a
       // no-op that answers true.
       await android?.requestNotificationsPermission();
@@ -74,7 +100,18 @@ class LocalSystemNotifications implements SystemNotifications {
   }
 
   @override
-  Future<void> show(String title, String body) async {
+  Future<void> show(String title, String body) =>
+      _show(title, body, _details);
+
+  @override
+  Future<void> showScheduleChange(String title, String body) =>
+      _show(title, body, _scheduleDetails);
+
+  Future<void> _show(
+    String title,
+    String body,
+    AndroidNotificationDetails details,
+  ) async {
     // The plugin has no tray implementation on the Windows/Linux desktop build
     // or in widget tests; skipping early keeps those paths silent and cheap.
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
@@ -87,7 +124,7 @@ class LocalSystemNotifications implements SystemNotifications {
         id: _nextId++,
         title: title,
         body: body,
-        notificationDetails: const NotificationDetails(android: _details),
+        notificationDetails: NotificationDetails(android: details),
       );
     } catch (_) {
       // Same reason as above: a failed alert never changes app behaviour.

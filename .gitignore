@@ -115,3 +115,12 @@ graphify-out/
 # Environment templates ARE safe to commit
 !.env.example
 !**/.env.example
+
+# Account exports written by backend/backups/export_users.py. They contain
+# password hashes: local operator copies only, never source. The script itself
+# is source, so only the directory's contents are ignored.
+backend/backups/*
+!backend/backups/export_users.py
+*.bak
+*.bak-*
+android/build/

@@ -28,8 +28,10 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
 
+import mailer
 import models
 import official_data
+import otp_service
 import firebase_service
 from auth import (
     generate_token,
@@ -54,7 +56,13 @@ from exceptions import (
     DuplicateRollNumberError,
 )
 from schemas import (
+    ChangePasswordRequest,
+    EmailOtpRequest,
+    EmailOtpVerify,
+    ForgotPasswordRequest,
+    PasswordResetRequest,
     StudentLogin,
+    TeacherEmailBindRequest,
     StudentRegister,
     StudentRegisterResponse,
     StudentLookupResponse,
@@ -365,6 +373,33 @@ def register_student(
             detail="Only Division D students are eligible for registration."
         )
 
+    # E-mail OTP (required only when REQUIRE_EMAIL_OTP_ON_REGISTER is on). The
+    # code is verified and CONSUMED before any row is created, so a wrong or
+    # expired code can never leave a half-registered student behind. Every
+    # other validation above runs first, so the code is only spent on a
+    # registration that could otherwise succeed.
+    email_otp_verified = False
+    if settings.REQUIRE_EMAIL_OTP_ON_REGISTER:
+        submitted_code = (student.email_otp or "").strip()
+        if not submitted_code:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A verification code for this email is required",
+            )
+        try:
+            otp_service.consume(
+                db,
+                student.email.lower(),
+                otp_service.PURPOSE_REGISTER,
+                submitted_code,
+            )
+        except otp_service.OtpError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=GENERIC_OTP_FAILURE,
+            )
+        email_otp_verified = True
+
     # Hash password before storing
     hashed_password = password_hash.hash(student.password)
 
@@ -379,6 +414,9 @@ def register_student(
         division=registry_student["division"],
         batch=registry_student["batch"],
         password=hashed_password,
+        # True only when a "register" OTP was proven above; otherwise the
+        # column keeps its default and the account is simply unverified.
+        email_verified=email_otp_verified,
         status="pending",  # New registrations are pending approval
     )
 
@@ -660,6 +698,539 @@ def logout_student(
     db.commit()
 
     return {"message": "Logged out"}
+
+
+# ------------------------------------------------------------------
+# E-mail OTP: registration verification and password reset
+# ------------------------------------------------------------------
+# A code is bound to ONE purpose (see otp_service) and never signs anyone in.
+# Both "request" routes answer with the SAME generic message whatever the state
+# of the address, so they cannot be used to discover who has an account.
+GENERIC_OTP_MESSAGE = "If this address can be used, a code has been sent"
+GENERIC_OTP_FAILURE = "Invalid or expired code"
+
+# Requests allowed per minute, applied twice to every OTP call: once to the
+# caller's address and once to the address being asked about. Neither bucket is
+# keyed on the account, so the limit itself reveals nothing.
+OTP_RATE_LIMIT_PER_MINUTE = 5
+
+otp_request_ip_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+otp_request_email_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+otp_verify_ip_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+otp_verify_email_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+
+
+def _otp_rate_limit(
+    request: Request,
+    email: str,
+    ip_limiter: SlidingWindowLimiter,
+    email_limiter: SlidingWindowLimiter,
+) -> None:
+    """Reject with 429 once the caller OR the address is over its allowance."""
+    for key, limiter in (
+        (_client_key(request), ip_limiter),
+        (otp_service.normalise_email(email), email_limiter),
+    ):
+        allowed, retry_after = limiter.check(key)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many requests. Please wait a moment and try again.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _require_mailer_configured() -> None:
+    """503 for every caller when the server has no SMTP settings at all.
+
+    Checked before the address is looked at, so the answer says nothing about
+    whether an account exists.
+    """
+    if not mailer.is_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured on the server",
+        )
+
+
+def _otp_email_body(code: str, intro: str = "verification") -> str:
+    """Plain-text body: the code, its lifetime, and nothing clickable."""
+    return (
+        f"Your Stryve {intro} code is: {code}\n\n"
+        f"This code expires in {otp_service.TTL_MINUTES} minutes.\n"
+        "If you did not request this, ignore this email.\n"
+    )
+
+
+def _send_otp_email(
+    email: str, subject: str, code: str, intro: str = "verification"
+) -> None:
+    """Hand the code to the mailer, translating failures without detail."""
+    try:
+        mailer.send_email(email, subject, _otp_email_body(code, intro))
+    except mailer.MailerNotConfigured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured on the server",
+        )
+    except mailer.MailerError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not send the email right now",
+        )
+
+
+def _find_student_by_email(db: Session, email: str):
+    """Case-insensitive lookup; ``email`` is already lowercased here."""
+    return db.query(models.Student).filter(
+        func.lower(models.Student.email) == email
+    ).first()
+
+
+def _issue_and_send(db: Session, email: str, purpose: str, subject: str) -> None:
+    """Issue a code and try to deliver it, staying silent on every failure.
+
+    Used only by the two anti-enumeration request routes, so a cooldown or a
+    delivery problem can never be distinguished from a normal send.
+    """
+    try:
+        code = otp_service.issue(db, email, purpose)
+    except otp_service.OtpCooldown:
+        return
+
+    try:
+        _send_otp_email(email, subject, code)
+    except HTTPException:
+        # 502/503 here would only happen for addresses that reached this point,
+        # which would turn a mail problem into an account oracle.
+        return
+
+
+@app.post("/auth/register-otp/request")
+def request_register_otp(
+    payload: EmailOtpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Send a registration code, without revealing whether the address is free."""
+    email = otp_service.normalise_email(str(payload.email))
+    _otp_rate_limit(
+        request, email, otp_request_ip_limiter, otp_request_email_limiter
+    )
+    _require_mailer_configured()
+
+    # Only an address nobody has registered can be given a code; the response
+    # is identical either way.
+    if _find_student_by_email(db, email) is None:
+        _issue_and_send(db, email, otp_service.PURPOSE_REGISTER, "Verify your email for Stryve")
+
+    return {"message": GENERIC_OTP_MESSAGE}
+
+
+@app.post("/auth/forgot-password/request")
+def request_password_reset(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Send a reset code, without revealing whether the address has an account."""
+    email = otp_service.normalise_email(str(payload.email))
+    _otp_rate_limit(
+        request, email, otp_request_ip_limiter, otp_request_email_limiter
+    )
+    _require_mailer_configured()
+
+    if _find_student_by_email(db, email) is not None:
+        _issue_and_send(db, email, otp_service.PURPOSE_RESET, "Your Stryve password reset code")
+
+    return {"message": GENERIC_OTP_MESSAGE}
+
+
+@app.post("/auth/forgot-password/reset")
+def reset_student_password(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Replace the password after a valid "reset" code.
+
+    The code is consumed first; the new password goes through the SAME rule and
+    the SAME hash as registration and login. Clearing the token fields logs out
+    every existing session for the account.
+    """
+    email = otp_service.normalise_email(str(payload.email))
+    _otp_rate_limit(request, email, otp_verify_ip_limiter, otp_verify_email_limiter)
+
+    try:
+        otp_service.consume(db, email, otp_service.PURPOSE_RESET, payload.otp)
+    except otp_service.OtpError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_OTP_FAILURE,
+        )
+
+    student = _find_student_by_email(db, email)
+    if student is None:
+        # Same message as a bad code: whether the address exists stays hidden.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_OTP_FAILURE,
+        )
+
+    student.password = password_hash.hash(payload.new_password)
+    student.token = None
+    student.token_expires_at = None
+    db.commit()
+
+    return {"message": "Password updated. Please sign in again."}
+
+
+# ------------------------------------------------------------------
+# Logged-in password change (students and teachers) + teacher e-mail binding
+# ------------------------------------------------------------------
+# A code proves exactly ONE action: a "change_password" code is useless for
+# "reset" or "teacher_bind" and the other way round. No code here signs anyone
+# in. Every route below requires an existing, approved session.
+PASSWORD_CHANGE_SUBJECT = "Your Stryve password change code"
+EMAIL_BIND_SUBJECT = "Verify your email for Stryve"
+GENERIC_PASSWORD_CHANGE_FAILURE = "Current password or code is incorrect"
+EMAIL_IN_USE_MESSAGE = "This email address is already in use"
+BIND_EMAIL_FIRST_MESSAGE = (
+    "Add and verify a personal email before changing your password"
+)
+
+# Same allowance as the public OTP routes, keyed on the CALLER and on the
+# ACCOUNT: a signed-in user cannot dodge either bucket by reconnecting.
+account_request_ip_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+account_request_account_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+account_verify_ip_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+account_verify_account_limiter = SlidingWindowLimiter(OTP_RATE_LIMIT_PER_MINUTE)
+
+
+def _account_rate_limit(
+    request: Request,
+    account_key: str,
+    ip_limiter: SlidingWindowLimiter,
+    account_limiter: SlidingWindowLimiter,
+) -> None:
+    """Reject with 429 once this caller OR this account is over its allowance."""
+    for key, limiter in (
+        (_client_key(request), ip_limiter),
+        (account_key, account_limiter),
+    ):
+        allowed, retry_after = limiter.check(key)
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many requests. Please wait a moment and try again.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _email_in_use(
+    db: Session, email: str, allow_teacher_id: int | None = None
+) -> bool:
+    """Whether ``email`` already belongs to any account.
+
+    Checked across ``students.email``, ``teachers.email`` and
+    ``teachers.personal_email``. A teacher's own login address counts too: the
+    point of a personal address is that it is a different, real mailbox. Only
+    the requesting teacher's own pending/verified ``personal_email`` is
+    exempt, so an unverified bind can be retried.
+    """
+    email = otp_service.normalise_email(email)
+
+    if _find_student_by_email(db, email) is not None:
+        return True
+
+    if (
+        db.query(models.Teacher)
+        .filter(func.lower(models.Teacher.email) == email)
+        .first()
+        is not None
+    ):
+        return True
+
+    query = db.query(models.Teacher).filter(
+        func.lower(models.Teacher.personal_email) == email
+    )
+    if allow_teacher_id is not None:
+        query = query.filter(models.Teacher.id != allow_teacher_id)
+    return query.first() is not None
+
+
+def _issue_and_send_code(
+    db: Session, email: str, purpose: str, subject: str, intro: str
+) -> None:
+    """Issue and deliver a code for a caller who is already signed in.
+
+    A cooldown is answered with the same generic success (a second tap must
+    never send a second mail). A real delivery problem is a 502/503: the caller
+    already knows this account and address, so nothing is leaked by saying so.
+    """
+    try:
+        code = otp_service.issue(db, email, purpose)
+    except otp_service.OtpCooldown:
+        return
+    _send_otp_email(email, subject, code, intro)
+
+
+@app.post("/student/change-password/request")
+def request_student_password_change(
+    request: Request,
+    student: models.Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    """Send a "change_password" code to the student's own account address."""
+    _account_rate_limit(
+        request,
+        f"student:{student.id}",
+        account_request_ip_limiter,
+        account_request_account_limiter,
+    )
+    _require_mailer_configured()
+
+    _issue_and_send_code(
+        db,
+        otp_service.normalise_email(student.email),
+        otp_service.PURPOSE_CHANGE_PASSWORD,
+        PASSWORD_CHANGE_SUBJECT,
+        "password change",
+    )
+    return {"message": GENERIC_OTP_MESSAGE}
+
+
+@app.post("/student/change-password/confirm")
+def confirm_student_password_change(
+    payload: ChangePasswordRequest,
+    request: Request,
+    student: models.Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    """Replace the password after the CURRENT password and a code both check out.
+
+    The current password is verified first, so a typo never spends the code.
+    A wrong password and a wrong code answer identically. On success the token
+    fields are cleared, which logs out every existing session.
+    """
+    _account_rate_limit(
+        request,
+        f"student:{student.id}",
+        account_verify_ip_limiter,
+        account_verify_account_limiter,
+    )
+
+    if not password_hash.verify(payload.current_password, student.password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_PASSWORD_CHANGE_FAILURE,
+        )
+
+    try:
+        otp_service.consume(
+            db,
+            otp_service.normalise_email(student.email),
+            otp_service.PURPOSE_CHANGE_PASSWORD,
+            payload.otp,
+        )
+    except otp_service.OtpError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_PASSWORD_CHANGE_FAILURE,
+        )
+
+    student.password = password_hash.hash(payload.new_password)
+    student.token = None
+    student.token_expires_at = None
+    db.commit()
+
+    return {"message": "Password updated. Please sign in again."}
+
+
+@app.post("/teacher/email/bind-request")
+def request_teacher_email_bind(
+    payload: TeacherEmailBindRequest,
+    request: Request,
+    teacher: models.Teacher = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    """Send a "teacher_bind" code to a personal address the teacher owns.
+
+    The address is stored only as a PENDING value (``email_verified`` stays
+    False); nothing that needs a verified address may use it until the code is
+    confirmed. An address another account already uses is refused before any
+    mail is sent, and the check is repeated at verification time.
+    """
+    email = otp_service.normalise_email(str(payload.personal_email))
+    if _email_in_use(db, email, allow_teacher_id=teacher.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=EMAIL_IN_USE_MESSAGE,
+        )
+
+    _account_rate_limit(
+        request,
+        f"teacher:{teacher.id}",
+        account_request_ip_limiter,
+        account_request_account_limiter,
+    )
+    _require_mailer_configured()
+
+    try:
+        code = otp_service.issue(
+            db, email, otp_service.PURPOSE_TEACHER_BIND
+        )
+    except otp_service.OtpCooldown:
+        # A code for this address went out moments ago. Keep it on file as
+        # pending so that code (or a later one) can still be entered.
+        if teacher.personal_email != email or teacher.email_verified:
+            teacher.personal_email = email
+            teacher.email_verified = False
+            db.commit()
+        return {"message": GENERIC_OTP_MESSAGE}
+
+    _send_otp_email(email, EMAIL_BIND_SUBJECT, code)
+
+    teacher.personal_email = email
+    teacher.email_verified = False
+    db.commit()
+
+    return {"message": GENERIC_OTP_MESSAGE}
+
+
+@app.post("/teacher/email/bind-verify")
+def verify_teacher_email_bind(
+    payload: EmailOtpVerify,
+    request: Request,
+    teacher: models.Teacher = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    """Confirm the pending personal address with the code sent to that address.
+
+    The code is looked up for the account's own pending address, so a code sent
+    to any other inbox can never mark this account verified.
+    """
+    _account_rate_limit(
+        request,
+        f"teacher:{teacher.id}",
+        account_verify_ip_limiter,
+        account_verify_account_limiter,
+    )
+
+    email = otp_service.normalise_email(teacher.personal_email or "")
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_OTP_FAILURE,
+        )
+
+    # The address may have been claimed by another account while the code was
+    # in flight; re-check before the code is spent.
+    if _email_in_use(db, email, allow_teacher_id=teacher.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=EMAIL_IN_USE_MESSAGE,
+        )
+
+    try:
+        otp_service.consume(
+            db, email, otp_service.PURPOSE_TEACHER_BIND, payload.otp
+        )
+    except otp_service.OtpError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_OTP_FAILURE,
+        )
+
+    teacher.email_verified = True
+    db.commit()
+
+    return {"message": "Email verified", "personal_email": email}
+
+
+@app.post("/teacher/change-password/request")
+def request_teacher_password_change(
+    request: Request,
+    teacher: models.Teacher = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    """Send a "change_password" code to the teacher's VERIFIED personal address."""
+    if not teacher.email_verified or not otp_service.normalise_email(
+        teacher.personal_email or ""
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=BIND_EMAIL_FIRST_MESSAGE,
+        )
+
+    _account_rate_limit(
+        request,
+        f"teacher:{teacher.id}",
+        account_request_ip_limiter,
+        account_request_account_limiter,
+    )
+    _require_mailer_configured()
+
+    _issue_and_send_code(
+        db,
+        otp_service.normalise_email(teacher.personal_email),
+        otp_service.PURPOSE_CHANGE_PASSWORD,
+        PASSWORD_CHANGE_SUBJECT,
+        "password change",
+    )
+    return {"message": GENERIC_OTP_MESSAGE}
+
+
+@app.post("/teacher/change-password/confirm")
+def confirm_teacher_password_change(
+    payload: ChangePasswordRequest,
+    request: Request,
+    teacher: models.Teacher = Depends(get_current_teacher),
+    db: Session = Depends(get_db),
+):
+    """Replace a teacher's password: current password + code to their own inbox.
+
+    On success the admin vault's copy (``plain_password``) is cleared - the
+    admin panel must not hold a password the teacher chose privately - and the
+    token fields are cleared so every session signs in again.
+    """
+    email = otp_service.normalise_email(teacher.personal_email or "")
+    if not teacher.email_verified or not email:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=BIND_EMAIL_FIRST_MESSAGE,
+        )
+
+    _account_rate_limit(
+        request,
+        f"teacher:{teacher.id}",
+        account_verify_ip_limiter,
+        account_verify_account_limiter,
+    )
+
+    if not password_hash.verify(payload.current_password, teacher.password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_PASSWORD_CHANGE_FAILURE,
+        )
+
+    try:
+        otp_service.consume(
+            db, email, otp_service.PURPOSE_CHANGE_PASSWORD, payload.otp
+        )
+    except otp_service.OtpError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=GENERIC_PASSWORD_CHANGE_FAILURE,
+        )
+
+    teacher.password = password_hash.hash(payload.new_password)
+    teacher.plain_password = None
+    teacher.token = None
+    teacher.token_expires_at = None
+    db.commit()
+
+    return {"message": "Password updated. Please sign in again."}
 
 
 # Brute-force brake for the portal sign-in. Only FAILED attempts are recorded

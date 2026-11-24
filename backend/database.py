@@ -164,32 +164,47 @@ ADDITIVE_TEACHER_COLUMNS = {
     "cabin_number": "VARCHAR",
     "display_subject": "VARCHAR",
     "manual_location": "VARCHAR",
+    "phone_number": "VARCHAR",
+    "is_phone_verified": "BOOLEAN DEFAULT FALSE",
+    "personal_email": "VARCHAR",
+    "email_verified": "BOOLEAN DEFAULT FALSE",
+}
+
+ADDITIVE_STUDENT_COLUMNS = {
+    "phone_number": "VARCHAR",
+    "is_phone_verified": "BOOLEAN DEFAULT FALSE",
+    "email_verified": "BOOLEAN DEFAULT FALSE",
 }
 
 
 def ensure_additive_columns(bind=None) -> list[str]:
-    """Add the teacher-profile columns to an existing database, in place.
+    """Add the additive columns to an existing database, in place.
 
-    Returns the names actually added, which keeps the startup path observable in
-    the log without ever printing data. A fresh database is created with every
-    column by ``create_all``, so this normally adds nothing.
+    Returns the ``table.column`` names actually added, which keeps the startup
+    path observable in the log without ever printing data. A fresh database is
+    created with every column by ``create_all``, so this normally adds nothing.
     """
     target = bind if bind is not None else engine
     inspector = inspect(target)
-    if "teachers" not in inspector.get_table_names():
-        return []
+    tables = set(inspector.get_table_names())
+    wanted = {
+        "teachers": ADDITIVE_TEACHER_COLUMNS,
+        "students": ADDITIVE_STUDENT_COLUMNS,
+    }
 
-    existing = {column["name"] for column in inspector.get_columns("teachers")}
     added: list[str] = []
-
     with target.begin() as connection:
-        for name, sql_type in ADDITIVE_TEACHER_COLUMNS.items():
-            if name in existing:
+        for table, columns in wanted.items():
+            if table not in tables:
                 continue
-            connection.execute(
-                text(f'ALTER TABLE teachers ADD COLUMN "{name}" {sql_type}')
-            )
-            added.append(name)
+            existing = {column["name"] for column in inspector.get_columns(table)}
+            for name, sql_type in columns.items():
+                if name in existing:
+                    continue
+                connection.execute(
+                    text(f'ALTER TABLE {table} ADD COLUMN "{name}" {sql_type}')
+                )
+                added.append(f"{table}.{name}")
 
     return added
 
@@ -211,8 +226,7 @@ def init_database(bind=None, allow_create: Optional[bool] = None) -> Optional[Pa
     added = ensure_additive_columns(target)
     if added:
         print(
-            "[campusync] added additive column(s) to teachers: "
-            + ", ".join(added)
+            "[campusync] added additive column(s): " + ", ".join(added)
         )
 
     if DATABASE_PATH is not None and not existed_before:

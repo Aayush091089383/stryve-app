@@ -5,7 +5,7 @@ Loads environment variables from .env file and provides
 configuration settings for the application.
 """
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 from typing import List
 
@@ -98,16 +98,37 @@ class Settings(BaseSettings):
     # uses; a missing channel simply falls back to the app's default.
     FCM_ANDROID_CHANNEL_ID: str = "stryve_assignments"
 
+    # SMTP for e-mail delivery (OTP codes and other transactional mail).
+    # Credentials are server-side and live in .env only: they are never logged
+    # and never returned by an endpoint. Every field defaults to empty so the
+    # app still starts without them - mailer.py raises MailerNotConfigured at
+    # send time instead of failing at import.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+
+    # E-mail OTP rollout switch. Off by default so the current Flutter client
+    # (which sends no code) keeps registering exactly as it does today. Turning
+    # it on makes POST /register require a valid "register" OTP for the address.
+    REQUIRE_EMAIL_OTP_ON_REGISTER: bool = False
+
     # CORS Settings
     ALLOWED_ORIGINS: str = "*"  # Comma-separated in production
 
     # Frontend URL
     FRONTEND_URL: str = "http://localhost:*"
 
-    class Config:
-        env_file = str(ENV_FILE)  # pinned to backend/.env, never CWD-relative
-        env_file_encoding = "utf-8"
-        case_sensitive = False
+    # ``extra="ignore"``: an unknown key in .env must never stop the app from
+    # starting. pydantic-settings defaults to forbidding extras, which made any
+    # newly added .env key (the SMTP_* block above) a hard import-time failure.
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),  # pinned to backend/.env, never CWD-relative
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
 
     @property
     def allow_db_create(self) -> bool:

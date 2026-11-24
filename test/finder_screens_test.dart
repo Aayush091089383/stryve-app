@@ -38,37 +38,43 @@ http.Response jsonResponse(Object body, [int status = 200]) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
-/// One faculty record exactly as `GET /faculty` returns it: only the coordinator
-/// has a full name, everything else is null.
+/// One faculty record exactly as `GET /faculty` returns it. Contact fields are
+/// null unless the teacher saved them, and the finder must hide those rows.
 Map<String, dynamic> facultyJson({
   int id = 1,
   String code = 'SMG',
-  String? fullName = 'Mrs. S. M. Gangurde',
   String? roleNote = 'Class Coordinator (Division D)',
   bool verified = true,
-  List<Map<String, dynamic>> subjects = const [],
+  String? displaySubject = 'M-1',
+  String location = 'Cabin: B-204',
+  String? phone,
+  String? gmail,
+  String? cabinNumber = 'B-204',
 }) => {
   'id': id,
   'short_code': code,
-  'display_name': fullName ?? code,
-  'full_name': fullName,
+  'faculty_code': code,
+  'display_name': code,
+  'full_name': null,
   'department': null,
   'email': null,
   'office': null,
-  'phone': null,
+  'phone': phone,
+  'gmail': gmail,
+  'cabin_number': cabinNumber,
+  'display_subject': displaySubject,
+  'location': location,
   'role_note': roleNote,
   'is_verified': verified,
-  'subjects': subjects.isEmpty
-      ? [
-          {
-            'name': 'Engineering Mathematics-I',
-            'short_name': 'EMI',
-            'code': 'BSC-101',
-            'kind': 'theory',
-            'faculty_code': code,
-          },
-        ]
-      : subjects,
+  'subjects': [
+    {
+      'name': 'Engineering Mathematics-I',
+      'short_name': 'EMI',
+      'code': 'BSC-101',
+      'kind': 'theory',
+      'faculty_code': code,
+    },
+  ],
 };
 
 Map<String, dynamic> labJson({
@@ -110,48 +116,91 @@ Future<void> pumpUntilFound(
 
 void main() {
   group('Faculty Finder', () {
-    testWidgets('lists the official faculty records', (tester) async {
+    testWidgets('shows the code as the heading and one short subject badge', (
+      tester,
+    ) async {
       final client = MockClient(
-        (request) async =>
-            jsonResponse([facultyJson(), facultyJson(id: 2, code: 'SPG', fullName: null, roleNote: null, verified: false)]),
+        (request) async => jsonResponse([
+          facultyJson(),
+          facultyJson(
+            id: 2,
+            code: 'SPG',
+            roleNote: null,
+            verified: false,
+            displaySubject: 'PHYSICS',
+          ),
+        ]),
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: FacultyFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
       );
-      await pumpUntilFound(tester, find.text('Mrs. S. M. Gangurde'));
+      await pumpUntilFound(tester, find.text('SMG'));
 
-      expect(find.text('SPG'), findsOneWidget);
-      // Subjects come from the catalogue that belongs to the code.
-      expect(find.textContaining('EMI'), findsWidgets);
+      // The code is the heading (once), and the badge is the short name only.
+      expect(find.text('SMG'), findsOneWidget);
+      expect(find.text('M-1'), findsOneWidget);
+      expect(find.text('PHYSICS'), findsOneWidget);
+      expect(find.textContaining('BSC-101'), findsNothing);
+      expect(find.textContaining('Engineering Mathematics-I'), findsNothing);
+
+      // No name, department or login e-mail is rendered anywhere.
+      expect(find.textContaining('Gangurde'), findsNothing);
+      expect(find.text('Department'), findsNothing);
+      expect(find.text('Email'), findsNothing);
+      expect(find.text('Faculty code SMG'), findsNothing);
+
       // The search box is present and usable on a phone.
       expect(find.byType(TextField), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('never invents a field the records do not contain', (
+    testWidgets('only shows Phone and Gmail when the teacher saved them', (
       tester,
     ) async {
       final client = MockClient(
         (request) async => jsonResponse([
-          facultyJson(id: 2, code: 'SPG', fullName: null, roleNote: null, verified: false),
+          facultyJson(
+            id: 1,
+            code: 'HBW',
+            displaySubject: 'BEE',
+            location: 'In Class: M308',
+            phone: '+91 90000 00000',
+            gmail: 'hbw@gmail.com',
+          ),
+          facultyJson(
+            id: 2,
+            code: 'SPG',
+            roleNote: null,
+            verified: false,
+            displaySubject: 'PHYSICS',
+            location: 'Not in cabin',
+            cabinNumber: null,
+          ),
         ]),
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: FacultyFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
       );
-      await pumpUntilFound(tester, find.text('SPG'));
+      await pumpUntilFound(tester, find.text('HBW'));
 
-      // Unknown full name / office / email / phone are reported as unavailable,
-      // never replaced by a plausible-looking placeholder.
-      expect(find.text('Not available'), findsWidgets);
-      expect(find.textContaining('@'), findsNothing);
-      expect(find.textContaining('+91'), findsNothing);
-      expect(
-        find.textContaining('Department of'),
-        findsNothing,
-      );
+      // Extended contact rows exist only for the teacher who saved them.
+      expect(find.text('Phone'), findsOneWidget);
+      expect(find.text('Gmail'), findsOneWidget);
+      expect(find.text('+91 90000 00000'), findsOneWidget);
+      expect(find.text('hbw@gmail.com'), findsOneWidget);
+
+      // Location is always shown and comes from the backend, not "Office".
+      expect(find.text('Location'), findsNWidgets(2));
+      expect(find.text('In Class: M308'), findsOneWidget);
+      expect(find.text('Not in cabin'), findsOneWidget);
+      expect(find.text('Office'), findsNothing);
+      expect(find.text('Full name'), findsNothing);
     });
 
     testWidgets('sends the search term to the backend', (tester) async {
@@ -169,17 +218,18 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: FacultyFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
       );
-      await pumpUntilFound(tester, find.text('Mrs. S. M. Gangurde'));
+      await pumpUntilFound(tester, find.text('SMG'));
 
       await tester.enterText(find.byType(TextField), 'gangurde');
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
 
       expect(queries.last, 'gangurde');
-      // The name appears twice in one card (heading + full-name row).
-      expect(find.text('Mrs. S. M. Gangurde'), findsWidgets);
+      expect(find.text('SMG'), findsOneWidget);
     });
 
     testWidgets('an unmatched search shows an empty state, not an error', (
@@ -190,7 +240,9 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: FacultyFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(
         tester,
@@ -201,11 +253,16 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('No faculty member matches "zzz"'), findsOneWidget);
+      expect(
+        find.textContaining('No faculty member matches "zzz"'),
+        findsOneWidget,
+      );
       expect(find.text('Try Again'), findsNothing);
     });
 
-    testWidgets('a failure shows an error with a working retry', (tester) async {
+    testWidgets('a failure shows an error with a working retry', (
+      tester,
+    ) async {
       var calls = 0;
       final client = MockClient((request) async {
         calls++;
@@ -216,7 +273,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: FacultyFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(tester, find.textContaining('boom'));
 
@@ -225,7 +284,7 @@ void main() {
 
       await tester.tap(find.text('Try Again'));
       await tester.pumpAndSettle();
-      await pumpUntilFound(tester, find.text('Mrs. S. M. Gangurde'));
+      await pumpUntilFound(tester, find.text('SMG'));
       expect(calls, 2);
     });
   });
@@ -234,12 +293,12 @@ void main() {
     testWidgets('lists the recorded rooms from the official sheet', (
       tester,
     ) async {
-      final client = MockClient(
-        (request) async => jsonResponse([labJson()]),
-      );
+      final client = MockClient((request) async => jsonResponse([labJson()]));
 
       await tester.pumpWidget(
-        MaterialApp(home: LabFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: LabFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(tester, find.text('Division D Classroom'));
 
@@ -264,7 +323,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: LabFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: LabFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(tester, find.text('Division D Classroom'));
 
@@ -288,7 +349,9 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(home: LabFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: LabFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(
         tester,
@@ -296,12 +359,16 @@ void main() {
       );
 
       expect(
-        find.textContaining('Room numbers, blocks and floors come from the department'),
+        find.textContaining(
+          'Room numbers, blocks and floors come from the department',
+        ),
         findsOneWidget,
       );
     });
 
-    testWidgets('a failure shows an error with a working retry', (tester) async {
+    testWidgets('a failure shows an error with a working retry', (
+      tester,
+    ) async {
       var calls = 0;
       final client = MockClient((request) async {
         calls++;
@@ -312,7 +379,9 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(home: LabFinderPage(student: testStudent(), client: client)),
+        MaterialApp(
+          home: LabFinderPage(student: testStudent(), client: client),
+        ),
       );
       await pumpUntilFound(tester, find.textContaining('unavailable'));
       expect(find.textContaining('No laboratory locations'), findsNothing);
@@ -335,7 +404,9 @@ void main() {
       // HomePage reads the timetable itself; in a widget test every live request
       // fails fast, which is exactly its error state - the quick-access cards
       // must still work.
-      await tester.pumpWidget(MaterialApp(home: HomePage(student: testStudent())));
+      await tester.pumpWidget(
+        MaterialApp(home: HomePage(student: testStudent())),
+      );
       await tester.pump(const Duration(milliseconds: 50));
 
       await pumpUntilFound(tester, find.text('Faculty Finder'));
