@@ -4,9 +4,11 @@
 // so the live backend and the real SQLite database are never contacted.
 //
 // What is covered:
-//   * both roles get the same four bottom tabs - Home / Assignments /
-//     Approvals / Profile - and the Approvals view is built only on first
-//     visit, so a teacher without the permission never fires its requests;
+//   * a teacher gets four bottom tabs - Home / Assignments / Approvals /
+//     Profile - and the Approvals view is built only on first visit, so a
+//     teacher without the permission never fires its requests; Attendance is
+//     not a tab for a teacher (the Home "Lecture Attendance" action opens the
+//     screen as a route) but an admin keeps the Attendance tab;
 //   * the approvals workflow (load, empty, approve, reject, refusals, network
 //     failure, repeated taps, session expiry);
 //   * the approval permission is honoured both ways;
@@ -26,6 +28,7 @@ import 'package:stryve/services/teacher_auth_service.dart';
 import 'package:stryve/utils/animated_count_badge.dart';
 import 'package:stryve/utils/sliding_nav_bar.dart';
 import 'package:stryve/teacher_approvals_page.dart';
+import 'package:stryve/teacher_attendance_page.dart';
 import 'package:stryve/teacher_login_page.dart';
 import 'package:stryve/teacher_panel_page.dart';
 
@@ -296,18 +299,40 @@ void main() {
           .widget<SlidingNavBar>(find.byType(SlidingNavBar))
           .destinations;
 
-      expect(destinations, hasLength(5));
+      expect(destinations, hasLength(4));
       expect(destinations.map((destination) => destination.label).toList(), [
         'Home',
         'Assignments',
         'Approvals',
-        'Attendance',
         'Profile',
       ]);
       // Logout is not on Home (it moved to Profile).
       expect(find.text('LOG OUT'), findsNothing);
       expect(find.byTooltip('Logout'), findsNothing);
     });
+
+    testWidgets(
+      'Lecture Attendance opens as its own screen, not a bottom-bar tab',
+      (tester) async {
+        await pumpPanel(tester, panelRouter());
+        await pumpUntilFound(tester, find.text('Dr. Meera Rao'));
+
+        await tester.ensureVisible(find.text('Lecture Attendance'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Lecture Attendance'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TeacherAttendancePage), findsOneWidget);
+        // Pushed over the panel, so the bar belongs to the screen underneath.
+        expect(find.byType(SlidingNavBar), findsNothing);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TeacherAttendancePage), findsNothing);
+        expect(find.byType(SlidingNavBar), findsOneWidget);
+      },
+    );
 
     testWidgets('the app bar carries the bell, not a refresh button', (
       tester,

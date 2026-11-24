@@ -150,9 +150,9 @@ void main() {
       expect(find.byKey(const Key('home_tasks_card')), findsNothing);
       expect(find.text('Tasks'), findsNothing);
       expect(find.byKey(const Key('home_attendance_card')), findsOneWidget);
-      // The card and the new bottom-navigation destination both read
-      // "Attendance".
-      expect(find.text('Attendance'), findsNWidgets(2));
+      // Attendance lives in Quick Access only now; it is not a bottom-bar tab,
+      // so its name appears once (the quick card) rather than twice.
+      expect(find.text('Attendance'), findsOneWidget);
 
       // Home scrolls under the floating nav bar, so its padding must include
       // the bar's footprint or the last card sits behind it.
@@ -302,32 +302,31 @@ void main() {
     });
 
     testWidgets(
-      'the Attendance destination opens its dashboard on first visit',
+      'Attendance is not a bottom-bar tab and is fetched only when opened',
       (tester) async {
         final recorder = RecordingClient();
         await pumpHomeWith(tester, recorder);
 
+        // The bar is Home / Assignments / Profile only; Attendance's entry is
+        // the Quick Access card.
+        final destinations = tester
+            .widget<SlidingNavBar>(find.byType(SlidingNavBar))
+            .destinations
+            .map((destination) => destination.label)
+            .toList();
+        expect(destinations, ['Home', 'Assignments', 'Profile']);
+        expect(find.byKey(const Key('nav_attendance')), findsNothing);
         expect(
           recorder.paths,
           isNot(contains('/student/attendance')),
-          reason: 'the Attendance tab must not fetch before it is opened',
+          reason: 'attendance must not fetch before the card is tapped',
         );
-
-        await tester.tap(find.byKey(const Key('nav_attendance')));
-        await tester.pumpAndSettle();
-
-        expect(find.byType(StudentAttendancePage), findsOneWidget);
-        expect(
-          recorder.paths.where((p) => p == '/student/attendance'),
-          hasLength(1),
-        );
-        // Embedded: the tab adds no second Scaffold or app bar.
-        expect(find.byType(Scaffold), findsOneWidget);
-        expect(find.text('No attendance recorded yet'), findsOneWidget);
       },
     );
 
-    testWidgets('the Home quick card opens the Attendance tab', (tester) async {
+    testWidgets('the Home quick card pushes the Attendance dashboard', (
+      tester,
+    ) async {
       final recorder = RecordingClient();
       await pumpHomeWith(tester, recorder);
 
@@ -335,6 +334,20 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(StudentAttendancePage), findsOneWidget);
+      // Pushed as its own screen: it brings its own app bar over Home.
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.text('No attendance recorded yet'), findsOneWidget);
+      expect(
+        recorder.paths.where((p) => p == '/student/attendance'),
+        hasLength(1),
+        reason: 'opening the card reads the endpoint exactly once',
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(StudentAttendancePage), findsNothing);
+      expect(find.byType(HomePage), findsOneWidget);
     });
 
     testWidgets('the embedded Assignments list clears the glass app bar', (
@@ -396,7 +409,7 @@ void main() {
       final bar = find.byType(SlidingNavBar);
       expect(pill, findsOneWidget);
 
-      final slotWidth = tester.getSize(bar).width / 4;
+      final slotWidth = tester.getSize(bar).width / 3;
       final pillElement = tester.element(pill);
       final barLeft = tester.getTopLeft(bar).dx;
       final startLeft = tester.getTopLeft(pill).dx;
@@ -450,6 +463,11 @@ void main() {
           reason: '"$label" stays visible whether or not it is selected',
         );
       }
+      expect(
+        find.descendant(of: bar, matching: find.text('Attendance')),
+        findsNothing,
+        reason: 'Attendance is in Quick Access, not the bottom bar',
+      );
     });
   });
 

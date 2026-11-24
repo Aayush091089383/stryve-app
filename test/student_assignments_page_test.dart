@@ -23,6 +23,7 @@ import 'package:stryve/assignment_pdf_viewer_page.dart';
 import 'package:stryve/assignments_page.dart';
 import 'package:stryve/services/api_cache.dart';
 import 'package:stryve/student.dart';
+import 'package:stryve/utils/glass_container.dart';
 import 'package:stryve/utils/video_surface.dart';
 import 'package:stryve/video_player_page.dart';
 
@@ -298,6 +299,30 @@ void main() {
 
     expect(find.text('PLAY VIDEO'), findsOneWidget);
     expect(find.text('READ PDF'), findsOneWidget);
+  });
+
+  testWidgets('the READ PDF label is white on the unchanged blue button', (
+    tester,
+  ) async {
+    final client = MockClient(
+      (request) async => ok([assignmentJson(id: 1, subject: 'MATH')]),
+    );
+
+    await pumpAssignments(tester, client);
+    await openFolder(tester, 'MATH');
+
+    final readPdf = find.text('READ PDF');
+    expect(readPdf, findsOneWidget);
+    // White in both themes: the colour is explicit, not inherited.
+    expect(tester.widget<Text>(readPdf).style?.color, Colors.white);
+
+    // Only the label colour changed: the fill, size and shape are the same.
+    final button = tester.widget<GlassButton>(
+      find.ancestor(of: readPdf, matching: find.byType(GlassButton)),
+    );
+    expect(button.color, GlassColors.primaryBlue, reason: 'fill unchanged');
+    expect(button.height, 34, reason: 'height unchanged');
+    expect(button.borderRadius, 9, reason: 'corner radius unchanged');
   });
 
   testWidgets('tapping a video opens the player, never the PDF reader', (

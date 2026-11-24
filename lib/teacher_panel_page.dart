@@ -29,9 +29,11 @@ export 'teacher_models.dart';
 ///
 /// One shell, two home dashboards, one shared set of tabs:
 ///
-/// * Both roles get the same four bottom tabs - **Home, Assignments, Approvals,
-///   Profile**. A teacher uploads assignments and reviews student registrations;
-///   an admin does both from the same tabs.
+/// * Both roles share Home, Assignments, Approvals and Profile. An admin also
+///   gets an Attendance tab; for a teacher that screen has no tab and is
+///   opened by the Home tab's "Lecture Attendance" action instead. A teacher
+///   uploads assignments and reviews student registrations; an admin does both
+///   from the same tabs.
 /// * Only the Home tab differs by role: the teacher home shows today's classes,
 ///   the admin home adds the overview and navigation to teacher management. The
 ///   Admin Logout button lives on the Profile tab, never on Home.
@@ -108,9 +110,12 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
   /// two seconds exits; see [_handleBackPress].
   DateTime? _lastBackPress;
 
-  /// Tab positions in the shared five-tab bar.
+  /// Tab position of Approvals in the bar for both roles.
+  ///
+  /// Attendance has no constant: it is a tab only for admins (index 3, see
+  /// [_adminTabTitles]); for teachers the Home action opens the screen
+  /// directly. Teachers keep the same first four slots either way.
   static const int _approvalsTabIndex = 2;
-  static const int _attendanceTabIndex = 3;
 
   /// Tabs that have been shown at least once, so their view is only built (and
   /// so only fetches) after the first visit. Index 0 is Home, which build()
@@ -119,9 +124,18 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
 
   bool get _isAdmin => _teacher?.role == 'admin';
 
-  /// The same five tabs for teachers and admins, in the same order, so the
-  /// bottom navigation never reshuffles between roles.
-  static const List<String> _tabTitles = [
+  /// Tabs for teachers. Attendance is not one of them: Home's "Lecture
+  /// Attendance" action already opens that screen, so the tab was redundant.
+  static const List<String> _teacherTabTitles = [
+    'Home',
+    'Assignments',
+    'Approvals',
+    'Profile',
+  ];
+
+  /// Tabs for admins. Attendance stays: the Admin Home has no attendance entry
+  /// point, so the tab is the only way to that screen for an admin.
+  static const List<String> _adminTabTitles = [
     'Home',
     'Assignments',
     'Approvals',
@@ -452,13 +466,20 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
         .showSnackBar(SnackBar(content: Text(message), backgroundColor: color));
   }
 
-  /// Opening attendance from Home selects the Attendance tab instead of
-  /// pushing a second copy of the same screen over the panel.
+  /// Opens the lecture-attendance screen.
+  ///
+  /// Teachers reach it from Home's "Lecture Attendance" action rather than a
+  /// bottom-bar tab, so it is pushed as its own route; the screen's
+  /// non-embedded mode supplies the glass app bar and back arrow. Admins still
+  /// have the Attendance tab.
   void _openAttendance() {
-    setState(() {
-      _tabIndex = _attendanceTabIndex;
-      _seenTabs.add(_attendanceTabIndex);
-    });
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            TeacherAttendancePage(authService: _authService, client: _client),
+      ),
+    );
   }
 
   void _openClaimFreePeriod() {
@@ -558,8 +579,10 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
     }
 
     final isAdmin = _isAdmin;
+    final tabTitles = isAdmin ? _adminTabTitles : _teacherTabTitles;
 
-    // Five tabs for both roles. Only the Home page behind index 0 differs.
+    // Teachers get Home / Assignments / Approvals / Profile. Admins keep the
+    // Attendance tab too (index 3): their Home has no attendance shortcut.
     final pages = <Widget>[
       isAdmin ? _buildAdminHome() : _buildTeacherHome(),
       TeacherAssignmentsView(
@@ -572,12 +595,13 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
         client: _client,
         onSessionExpired: _handleSessionExpired,
       ),
-      TeacherAttendancePage(
-        authService: _authService,
-        client: _client,
-        embedded: true,
-        bottomInset: 110,
-      ),
+      if (isAdmin)
+        TeacherAttendancePage(
+          authService: _authService,
+          client: _client,
+          embedded: true,
+          bottomInset: 110,
+        ),
       TeacherProfileView(
         name: _teacher?.name ?? (isAdmin ? 'Administrator' : 'Teacher'),
         email: _teacher?.email ?? '',
@@ -595,8 +619,8 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
       appBar: GlassAppBar(
         title: Text(
           isAdmin
-              ? 'Admin Panel · ${_tabTitles[_tabIndex]}'
-              : 'Teacher Panel · ${_tabTitles[_tabIndex]}',
+              ? 'Admin Panel · ${tabTitles[_tabIndex]}'
+              : 'Teacher Panel · ${tabTitles[_tabIndex]}',
         ),
         automaticallyImplyLeading: false,
         actions: [
@@ -675,11 +699,12 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
             ),
             label: 'Approvals',
           ),
-          const SlidingNavDestination(
-            icon: Icon(Icons.fact_check_outlined),
-            selectedIcon: Icon(Icons.fact_check_rounded),
-            label: 'Attendance',
-          ),
+          if (isAdmin)
+            const SlidingNavDestination(
+              icon: Icon(Icons.fact_check_outlined),
+              selectedIcon: Icon(Icons.fact_check_rounded),
+              label: 'Attendance',
+            ),
           const SlidingNavDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person_rounded),

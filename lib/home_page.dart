@@ -101,7 +101,7 @@ class _HomePageState extends State<HomePage> {
   /// Home, competing with the timetable request and delaying the first
   /// screen. Once created, a tab is kept alive by the IndexedStack exactly as
   /// before, so switching back never refetches or resets scroll position.
-  final List<Widget?> _pages = List<Widget?>.filled(4, null);
+  final List<Widget?> _pages = List<Widget?>.filled(3, null);
 
   /// The student's notification feed, used for the bell badge. Empty until the
   /// first fetch answers (or when the backend is unreachable, in which case the
@@ -130,12 +130,9 @@ class _HomePageState extends State<HomePage> {
   /// twice.
   bool _openingNotifications = false;
 
-  static const List<String> _tabTitles = [
-    'Stryve',
-    'Assignments',
-    'Attendance',
-    'Profile',
-  ];
+  /// The three bottom-bar tabs. Attendance is not one of them: the Quick
+  /// Access card opens that screen directly (see [_openAttendance]).
+  static const List<String> _tabTitles = ['Stryve', 'Assignments', 'Profile'];
 
   @override
   void didChangeDependencies() {
@@ -250,13 +247,6 @@ class _HomePageState extends State<HomePage> {
           bottomInset: _navInset,
         );
       case 2:
-        return StudentAttendancePage(
-          student: widget.student,
-          client: widget.client,
-          embedded: true,
-          bottomInset: _navInset,
-        );
-      case 3:
         return ProfilePage(student: widget.student);
       default:
         return _HomeTab(
@@ -264,10 +254,27 @@ class _HomePageState extends State<HomePage> {
           client: widget.client,
           systemNotifications: _notificationsPresenter,
           bottomInset: _navInset,
-          onOpenAttendance: () => _select(2),
+          onOpenAttendance: _openAttendance,
           onRefreshNotifications: () => _fetchNotifications(alert: false),
         );
     }
+  }
+
+  /// Opens the attendance dashboard as its own route.
+  ///
+  /// Attendance used to be a bottom-bar tab, but the Quick Access card already
+  /// offered the same screen, so the tab was redundant. The pushed route uses
+  /// the screen's non-embedded mode, which supplies its own glass app bar and
+  /// back arrow; Home's tab state is left untouched underneath it.
+  void _openAttendance() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StudentAttendancePage(
+          student: widget.student,
+          client: widget.client,
+        ),
+      ),
+    );
   }
 
   /// Switches tab, creating its page on first visit. Used by the bottom
@@ -445,12 +452,6 @@ class _GlassBottomNav extends StatelessWidget {
               label: 'Assignments',
             ),
             SlidingNavDestination(
-              key: Key('nav_attendance'),
-              icon: Icon(Icons.fact_check_outlined),
-              selectedIcon: Icon(Icons.fact_check_rounded),
-              label: 'Attendance',
-            ),
-            SlidingNavDestination(
               icon: Icon(Icons.person_outline),
               selectedIcon: Icon(Icons.person_rounded),
               label: 'Profile',
@@ -474,8 +475,8 @@ class _HomeTab extends StatefulWidget {
 
   final Student student;
 
-  /// Switches HomePage to the Attendance tab; the quick card used to be a dead
-  /// tile before that tab existed.
+  /// Opens the Attendance dashboard; the quick card used to switch to the old
+  /// Attendance tab before that tab was removed.
   final VoidCallback? onOpenAttendance;
 
   /// Pull-to-refresh also refreshes the bell badge, which lives on the parent

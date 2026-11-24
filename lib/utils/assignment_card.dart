@@ -248,9 +248,12 @@ class AssignmentCard extends StatelessWidget {
                     borderRadius: 10,
                     child: Text(
                       isVideo ? 'PLAY VIDEO' : 'READ PDF',
+                      // White on the solid blue fill in both themes; the
+                      // inherited body colour was too dark to read against it.
                       style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
                   ),

@@ -912,9 +912,12 @@ class _AttachmentLine extends StatelessWidget {
             borderRadius: 9,
             child: Text(
               file.isVideo ? 'PLAY VIDEO' : 'READ PDF',
+              // White on the solid blue fill in both themes; the inherited body
+              // colour was too dark to read against it.
               style: const TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
+                color: Colors.white,
               ),
             ),
           ),

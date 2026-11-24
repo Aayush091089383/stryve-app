@@ -336,8 +336,9 @@ void main() {
         expect(find.text('Teacher Management'), findsNothing);
         expect(find.text('ADMIN'), findsNothing);
 
-        // The tabs are shared by both roles, but none of them is an admin
-        // surface: no teacher management, no account list.
+        // The teacher's tabs are shared by both roles except for Attendance,
+        // which a teacher reaches from Home's "Lecture Attendance" action; none
+        // of them is an admin surface: no teacher management, no account list.
         final destinations = tester
             .widget<SlidingNavBar>(find.byType(SlidingNavBar))
             .destinations;
@@ -345,7 +346,6 @@ void main() {
           'Home',
           'Assignments',
           'Approvals',
-          'Attendance',
           'Profile',
         ]);
 
