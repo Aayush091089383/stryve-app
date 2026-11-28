@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'role_selection_page.dart';
 import 'services/api_cache.dart';
 import 'services/assignment_pdf_service.dart';
 import 'services/auth_service.dart';
+import 'services/feed_events.dart';
 import 'student.dart';
 import 'utils/assignment_card.dart';
 import 'utils/glass_container.dart';
@@ -40,6 +42,11 @@ class AssignmentsPage extends StatefulWidget {
   final PdfSurfaceFactory? surfaceFactory;
   final VideoSurfaceFactory? videoSurfaceFactory;
 
+  /// Called when a background sync finds a different list than the one on
+  /// screen, so the host (Home) can refresh its bell badge at the same moment.
+  /// Null when the page is used on its own (tests, a pushed route).
+  final VoidCallback? onFeedChanged;
+
   /// When true this page renders only its content, for use as a tab body.
   ///
   /// The host (``HomePage``) already provides the ``Scaffold``, the glass app
@@ -64,6 +71,7 @@ class AssignmentsPage extends StatefulWidget {
     this.savePdf,
     this.surfaceFactory,
     this.videoSurfaceFactory,
+    this.onFeedChanged,
     this.embedded = false,
     this.bottomInset = 0,
   });
@@ -72,7 +80,15 @@ class AssignmentsPage extends StatefulWidget {
   State<AssignmentsPage> createState() => _AssignmentsPageState();
 }
 
-class _AssignmentsPageState extends State<AssignmentsPage> {
+class _AssignmentsPageState extends State<AssignmentsPage>
+    with WidgetsBindingObserver {
+  /// How often the list re-checks itself while this screen is alive.
+  ///
+  /// Twenty seconds reads as "live" to a student and costs one small GET per
+  /// interval; it is the fallback for a phone where FCM is not configured, so a
+  /// posted assignment still appears without a pull.
+  static const Duration _syncInterval = Duration(seconds: 20);
+
   bool _isLoading = true;
   String? _errorMessage;
   List<Assignment> _assignments = const [];
@@ -92,10 +108,70 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   /// reading preference for this visit only, so it is not stored anywhere.
   final Set<String> _expandedSubjects = <String>{};
 
+  Timer? _syncTimer;
+
+  /// True while a silent sync is in flight, so the timer and a feed event can
+  /// never run two overlapping fetches.
+  bool _syncing = false;
+
+  /// Comparable summary of the list currently on screen. A sync that fetched
+  /// the same rows skips setState entirely, so a poll never rebuilds (and never
+  /// flickers) when nothing changed.
+  String _listSignature = '';
+
   @override
   void initState() {
     super.initState();
     _fetchAssignments();
+
+    // Keep the list current without a pull: a foreground push, an upload made
+    // in this app, and coming back to the app all bump
+    // [FeedEvents.assignmentsChanged], and the timer is the no-push fallback.
+    WidgetsBinding.instance.addObserver(this);
+    FeedEvents.assignmentsChanged.addListener(_onFeedEvent);
+    _syncTimer = Timer.periodic(_syncInterval, (_) => _onFeedEvent());
+  }
+
+  @override
+  void dispose() {
+    // Nothing may outlive the screen: a leaked timer would keep polling for a
+    // student who has left the tab.
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    FeedEvents.assignmentsChanged.removeListener(_onFeedEvent);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Whatever happened while the phone was asleep is already on the server, so
+    // re-read once instead of waiting for the next tick.
+    if (state == AppLifecycleState.resumed) _onFeedEvent();
+  }
+
+  void _onFeedEvent() {
+    if (!mounted) return;
+    unawaited(_syncAssignments());
+  }
+
+  /// Re-reads the list with no visible reload state.
+  ///
+  /// A silent sync never flips [_isLoading] or [_isRefreshing], so the spinner
+  /// and the pull indicator stay out of it; the fetched rows replace the list
+  /// only when they differ, which is what keeps a poll flicker-free.
+  Future<void> _syncAssignments() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      await _fetchAssignments(
+        forceRefresh: true,
+        showLoading: false,
+        silent: true,
+      );
+    } finally {
+      _syncing = false;
+    }
   }
 
   Future<void> _openAssignment(
@@ -155,6 +231,7 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
   Future<void> _fetchAssignments({
     bool forceRefresh = false,
     bool showLoading = true,
+    bool silent = false,
   }) async {
     // A refresh keeps the list on screen: flipping `_isLoading` would replace
     // the content with the full-screen spinner mid-gesture, which reads as a
@@ -193,6 +270,8 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         }
 
         if (response.statusCode != 200) {
+          // A background poll never turns a readable list into an error card.
+          if (silent) return;
           _handleFetchFailure(
             'Could not load assignments (${response.statusCode})',
             showLoading: showLoading,
@@ -209,17 +288,44 @@ class _AssignmentsPageState extends State<AssignmentsPage> {
         ..sort((a, b) => a.dueDate.compareTo(b.dueDate));
 
       if (!mounted) return;
+
+      final signature = _signatureOf(loaded);
+      final changed = signature != _listSignature;
+      // The whole point of a silent sync: identical rows must cost no rebuild.
+      if (silent && !changed) return;
+
       setState(() {
         _assignments = loaded;
+        _listSignature = signature;
         _isLoading = false;
       });
+
+      // Something new reached the list, so the bell badge is stale too. The
+      // callback refreshes it without this page knowing how the badge works.
+      if (silent && changed) widget.onFeedChanged?.call();
     } catch (_) {
+      // A failed poll keeps the list the student is reading, silently; the
+      // manual refresh paths still report their own errors.
+      if (silent) return;
       _handleFetchFailure(
         'Could not connect to Stryve server. Please check your internet connection and try again.',
         showLoading: showLoading,
       );
     }
   }
+
+  /// A comparable summary of what the list shows.
+  ///
+  /// Ids plus the fields a teacher can edit, and the file count: two identical
+  /// responses produce the same string, so a poll can answer "nothing new"
+  /// without rebuilding.
+  static String _signatureOf(List<Assignment> rows) => rows
+      .map(
+        (row) =>
+            '${row.id}|${row.subject}|${row.title}|${row.dueDate}|'
+            '${row.files.length}',
+      )
+      .join('\n');
 
   /// Reports a failed fetch without throwing away a list the student is already
   /// reading.

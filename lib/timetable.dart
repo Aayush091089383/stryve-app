@@ -35,6 +35,14 @@ class TimetableEntry {
   /// columns it filters on, so the label and the filtering cannot disagree.
   final String entryType;
 
+  /// True when a teacher claimed or took this slot for today: [subject] and
+  /// [faculty] are already the taking teacher's, so the row is labelled instead
+  /// of being passed off as the printed class.
+  final bool isClaimed;
+
+  /// The claimant's faculty code (or name when the account has no code).
+  final String? claimedBy;
+
   /// The label the sheet prints for a free period. Used only to keep such a row
   /// out of the schedule even if an older backend still returns it as a lecture.
   static const String freePeriodSubject = 'RELM';
@@ -50,6 +58,8 @@ class TimetableEntry {
     this.isBreak = false,
     this.isFreePeriod = false,
     this.entryType = '',
+    this.isClaimed = false,
+    this.claimedBy,
   });
 
   factory TimetableEntry.fromJson(Map<String, dynamic> json) {
@@ -70,6 +80,10 @@ class TimetableEntry {
           (rawType == 'free_period') ||
           (json['subject'] as String?)?.trim().toUpperCase() ==
               freePeriodSubject,
+      isClaimed: json['is_claimed'] as bool? ?? false,
+      claimedBy: (json['claimed_by'] as String?)?.trim().isEmpty == true
+          ? null
+          : (json['claimed_by'] as String?)?.trim(),
       // Falls back to the batch rule if an older backend omits the field - but
       // a free period is never called a lecture, whatever the backend sends.
       entryType: (rawType == null || rawType.isEmpty)
@@ -648,11 +662,16 @@ class _TimetablePageState extends State<TimetablePage> {
                       opacity: 0.6,
                       borderOpacity: 0.3,
                       child: Text(
-                        entry.typeLabel,
+                        // A claimed/taken slot says so instead of pretending
+                        // to be the printed lecture: the subject above is
+                        // already the taking teacher's.
+                        entry.isClaimed ? 'CLAIMED' : entry.typeLabel,
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: entry.isPractical
+                          color: entry.isClaimed
+                              ? GlassColors.success
+                              : entry.isPractical
                               ? GlassColors.warning
                               : GlassColors.primaryBlue,
                         ),

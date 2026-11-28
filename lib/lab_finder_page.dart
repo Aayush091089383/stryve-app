@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
+import 'campus_map/campus_map_page.dart';
 import 'config/environment.dart';
 import 'role_selection_page.dart';
 import 'services/auth_service.dart';
@@ -85,6 +86,13 @@ class _LabFinderPageState extends State<LabFinderPage> {
     _ownedClient?.close();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// The Labs entry also opens the digital floor maps.
+  void _openCampusMap() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const CampusMapPage()),
+    );
   }
 
   Future<void> _fetchRooms({String? query}) async {
@@ -190,6 +198,58 @@ class _LabFinderPageState extends State<LabFinderPage> {
                               },
                             ),
                     ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: GlassCard(
+                  key: const Key('labs_campus_map'),
+                  margin: EdgeInsets.zero,
+                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                  onTap: _openCampusMap,
+                  child: Row(
+                    children: [
+                      GlassContainer(
+                        width: 42,
+                        height: 42,
+                        borderRadius: 12,
+                        padding: EdgeInsets.zero,
+                        child: const Icon(
+                          Icons.map_outlined,
+                          size: 22,
+                          color: GlassColors.primaryBlue,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Campus Map',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: GlassColors.headingOf(context),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Floor plans for the workshop and main building',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: GlassColors.secondaryTextOf(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: GlassColors.secondaryTextOf(context),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 
 import 'config/environment.dart';
 import 'role_selection_page.dart';
@@ -174,7 +175,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
       if (response.statusCode == 200) {
         setState(() {
-          _notifications = [for (final n in _notifications) n.copyWith(isRead: true)];
+          _notifications = [
+            for (final n in _notifications) n.copyWith(isRead: true),
+          ];
         });
       } else {
         _showNotice('Could not mark all notifications as read.');
@@ -288,9 +291,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
             children: [
               Expanded(
                 child: Text(
-                  unreadCount == 0
-                      ? 'All caught up'
-                      : '$unreadCount unread',
+                  unreadCount == 0 ? 'All caught up' : '$unreadCount unread',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -416,26 +417,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
     );
   }
 
-  /// "19 Oct 2026, 10:42" - the backend stores UTC, the student reads local time.
-  static String _formatTimestamp(DateTime timestamp) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final local = timestamp.toLocal();
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '${local.day} ${months[local.month - 1]} ${local.year}, '
-        '$hour:$minute';
-  }
+  /// "19 Oct 2026, 10:42 AM" - the backend stores UTC, the student reads local
+  /// time, and the clock is the 12-hour one every other screen uses.
+  static String _formatTimestamp(DateTime timestamp) =>
+      _timestampFormat.format(timestamp.toLocal());
+
+  static final DateFormat _timestampFormat = DateFormat('d MMM yyyy, h:mm a');
 }

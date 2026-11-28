@@ -113,7 +113,11 @@ http.Client scheduleClient(
   if (request.url.path == '/student/schedule-changes') {
     return onChanges(request);
   }
-  return http.Response('[]', 200, headers: {'content-type': 'application/json'});
+  return http.Response(
+    '[]',
+    200,
+    headers: {'content-type': 'application/json'},
+  );
 });
 
 Future<FakeTray> pumpHome(
@@ -168,11 +172,12 @@ void main() {
     // The cancelled class is the headline; the claimant and subject support it.
     expect(find.text('Free period claimed'), findsOneWidget);
     expect(find.text('Engineering Graphics is cancelled'), findsOneWidget);
-    expect(find.text('10:15 - 11:15 · Claimed by SMG'), findsOneWidget);
+    expect(find.text('10:15 AM - 11:15 AM · Claimed by SMG'), findsOneWidget);
     // The subject is named explicitly, and never presented as cancelled when
     // the claim is for a period that was already free ("FPL" is taught, not
     // cancelled).
-    expect(find.text('SPK claimed 14:00 - 15:00 for EG'), findsOneWidget);
+    // The card reads the 12-hour clock; the API keeps its 24-hour value.
+    expect(find.text('SPK claimed 2:00 PM - 3:00 PM for EG'), findsOneWidget);
     expect(find.text('EG — now free period'), findsNothing);
     expect(find.text('Free period (Teacher 1)'), findsNothing);
     expect(find.text('No Schedule Changes'), findsNothing);
@@ -220,7 +225,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('1 Schedule Change'), findsOneWidget);
-    expect(find.text('10:15 - 11:15 · Claimed by Teacher 1'), findsOneWidget);
+    expect(
+      find.text('10:15 AM - 11:15 AM · Claimed by Teacher 1'),
+      findsOneWidget,
+    );
     expect(find.text('Could not load schedule updates.'), findsNothing);
   });
 
@@ -238,7 +246,10 @@ void main() {
     );
 
     expect(find.text('Engineering Graphics is cancelled'), findsOneWidget);
-    expect(find.text('Teacher 2 claimed 10:15 - 11:15 for EG'), findsOneWidget);
+    expect(
+      find.text('Teacher 2 claimed 10:15 AM - 11:15 AM for EG'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a newly seen claim raises one alert naming subject and slot', (
@@ -263,7 +274,7 @@ void main() {
     expect(tray.alerts.single.$1, 'Schedule change');
     expect(
       tray.alerts.single.$2,
-      'Free period claimed by RVS for FPL from 15:15 - 16:15',
+      'Free period claimed by RVS for FPL from 3:15 PM - 4:15 PM',
     );
 
     // Pull-to-refresh fetches the same claim again: it must not ring twice.

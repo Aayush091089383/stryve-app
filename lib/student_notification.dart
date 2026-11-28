@@ -1,3 +1,5 @@
+import 'utils/clock_format.dart';
+
 /// One in-app notification the backend created for this student.
 ///
 /// The backend already scopes the feed to the authenticated student, so the row
@@ -32,9 +34,11 @@ class StudentNotification {
       // The feed comes from our own API, where this is always a bool; treat
       // anything else as unread rather than silently losing the badge.
       isRead: json['is_read'] == true,
-      createdAt: rawCreatedAt is String
-          ? DateTime.tryParse(rawCreatedAt)
-          : null,
+      // Stored UTC without a zone marker: parse it as UTC so the screen can
+      // show the device's local time (and the right calendar day).
+      createdAt: parseBackendTimestamp(
+        rawCreatedAt is String ? rawCreatedAt : null,
+      ),
     );
   }
 

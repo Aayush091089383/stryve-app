@@ -237,6 +237,19 @@ class FreePeriodSlot {
   /// claimable. Reported by the backend from the official timetable.
   final bool isFreePeriod;
 
+  /// True when the period already has a class the teacher may still TAKE
+  /// (override it), replacing it for the class group. A slot somebody else
+  /// already claimed is never up for grabs.
+  final bool canTake;
+
+  /// The teacher the sheet prints for this period, resolved to their account
+  /// name when an account carries the faculty code, otherwise the printed code
+  /// itself. Null for a free period, where nobody is scheduled.
+  final String? teacherName;
+
+  /// The printed faculty code for the period, when the sheet names one.
+  final String? teacherCode;
+
   FreePeriodSlot({
     required this.day,
     required this.startTime,
@@ -247,6 +260,9 @@ class FreePeriodSlot {
     this.reason,
     this.claimed = false,
     this.isFreePeriod = false,
+    this.canTake = false,
+    this.teacherName,
+    this.teacherCode,
   });
 
   String get batchLabel => batch.isEmpty ? 'Whole division' : batch;
@@ -256,6 +272,19 @@ class FreePeriodSlot {
   /// What the slot is, for the UI: an official free period, or the class the
   /// slot is not available because of.
   String get kindLabel => isFreePeriod ? 'Free period' : (subject ?? 'Period');
+
+  /// True when this slot is a printed class that can be taken over: the action
+  /// is OVERRIDE, not CLAIM.
+  bool get isOverride => canTake && !isFreePeriod;
+
+  /// Who the period currently belongs to, for the "currently taught by" line.
+  /// Never invented: empty when the sheet names nobody.
+  String get currentTeacherLabel {
+    final name = (teacherName ?? '').trim();
+    if (name.isNotEmpty) return name;
+    final code = (teacherCode ?? '').trim();
+    return code.isEmpty ? '' : code;
+  }
 
   factory FreePeriodSlot.fromJson(Map<String, dynamic> json) {
     return FreePeriodSlot(
@@ -268,6 +297,9 @@ class FreePeriodSlot {
       reason: (json['reason'] as String?)?.trim(),
       claimed: json['claimed'] as bool? ?? false,
       isFreePeriod: json['is_free_period'] as bool? ?? false,
+      canTake: json['can_take'] as bool? ?? false,
+      teacherName: (json['teacher_name'] as String?)?.trim(),
+      teacherCode: (json['teacher_code'] as String?)?.trim(),
     );
   }
 }
@@ -427,9 +459,11 @@ class TeacherNotification {
       isRead: json['is_read'] == true,
       kind: (rawKind == null || rawKind.isEmpty) ? 'general' : rawKind,
       refId: (json['ref_id'] as num?)?.toInt(),
-      createdAt: rawCreatedAt is String
-          ? DateTime.tryParse(rawCreatedAt)
-          : null,
+      // Stored UTC without a zone marker: parse it as UTC so the screen can
+      // show the device's local time (and the right calendar day).
+      createdAt: parseBackendTimestamp(
+        rawCreatedAt is String ? rawCreatedAt : null,
+      ),
     );
   }
 

@@ -49,6 +49,8 @@ Map<String, dynamic> entryJson({
   bool isBreak = false,
   bool isFreePeriod = false,
   String? entryType,
+  bool isClaimed = false,
+  String? claimedBy,
 }) => {
   'id': 1,
   'day': day,
@@ -60,6 +62,8 @@ Map<String, dynamic> entryJson({
   'batch': batch,
   'is_break': isBreak,
   'is_free_period': isFreePeriod,
+  'is_claimed': isClaimed,
+  'claimed_by': claimedBy,
   'entry_type':
       entryType ??
       (isFreePeriod
@@ -167,6 +171,8 @@ Map<String, dynamic> slotJson({
   String? reason,
   bool claimed = false,
   bool isFreePeriod = false,
+  bool canTake = false,
+  String? teacherName,
 }) => {
   'day': day,
   'start_time': start,
@@ -178,6 +184,8 @@ Map<String, dynamic> slotJson({
   'reason': reason,
   'claimed': claimed,
   'is_free_period': isFreePeriod,
+  'can_take': canTake,
+  'teacher_name': teacherName,
 };
 
 Map<String, dynamic> availabilityJson({
@@ -204,56 +212,59 @@ void main() {
   setUp(ApiCache.clear);
 
   group('free periods are not part of a student schedule', () {
-    test('the model flags a free period from the flag, the label or the type',
-        () {
-      final byFlag = TimetableEntry.fromJson(
-        entryJson(
-          day: 'Tuesday',
-          start: '15:15',
-          end: '16:15',
-          subject: kFreePeriodSubject,
-          isFreePeriod: true,
-        ),
-      );
-      final byLabelOnly = TimetableEntry.fromJson({
-        'day': 'Tuesday',
-        'start_time': '15:15',
-        'end_time': '16:15',
-        'subject': kFreePeriodSubject,
-        'faculty': null,
-        'room': null,
-        'batch': null,
-        'is_break': false,
-      });
-      final byTypeOnly = TimetableEntry.fromJson(
-        entryJson(
-          day: 'Tuesday',
-          start: '15:15',
-          end: '16:15',
-          subject: kFreePeriodSubject,
-          entryType: 'free_period',
-        ),
-      );
-      final lecture = TimetableEntry.fromJson(
-        entryJson(
-          day: 'Tuesday',
-          start: '10:15',
-          end: '11:15',
-          subject: 'PHY',
-          faculty: 'SPG',
-          batch: 'D-2',
-        ),
-      );
+    test(
+      'the model flags a free period from the flag, the label or the type',
+      () {
+        final byFlag = TimetableEntry.fromJson(
+          entryJson(
+            day: 'Tuesday',
+            start: '15:15',
+            end: '16:15',
+            subject: kFreePeriodSubject,
+            isFreePeriod: true,
+          ),
+        );
+        final byLabelOnly = TimetableEntry.fromJson({
+          'day': 'Tuesday',
+          'start_time': '15:15',
+          'end_time': '16:15',
+          'subject': kFreePeriodSubject,
+          'faculty': null,
+          'room': null,
+          'batch': null,
+          'is_break': false,
+        });
+        final byTypeOnly = TimetableEntry.fromJson(
+          entryJson(
+            day: 'Tuesday',
+            start: '15:15',
+            end: '16:15',
+            subject: kFreePeriodSubject,
+            entryType: 'free_period',
+          ),
+        );
+        final lecture = TimetableEntry.fromJson(
+          entryJson(
+            day: 'Tuesday',
+            start: '10:15',
+            end: '11:15',
+            subject: 'PHY',
+            faculty: 'SPG',
+            batch: 'D-2',
+          ),
+        );
 
-      expect(byFlag.isFreePeriod, isTrue);
-      expect(byLabelOnly.isFreePeriod, isTrue);
-      expect(byTypeOnly.isFreePeriod, isTrue);
-      expect(lecture.isFreePeriod, isFalse);
-      expect(byLabelOnly.typeLabel, isNot('Lecture'));
-    });
+        expect(byFlag.isFreePeriod, isTrue);
+        expect(byLabelOnly.isFreePeriod, isTrue);
+        expect(byTypeOnly.isFreePeriod, isTrue);
+        expect(lecture.isFreePeriod, isFalse);
+        expect(byLabelOnly.typeLabel, isNot('Lecture'));
+      },
+    );
 
-    testWidgets('the student timetable renders no free period at all',
-        (tester) async {
+    testWidgets('the student timetable renders no free period at all', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -284,7 +295,9 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets("today's schedule on Home lists no free period", (tester) async {
+    testWidgets("today's schedule on Home lists no free period", (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -320,7 +333,10 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          home: HomePage(student: testStudent(roll: '9'), client: client),
+          home: HomePage(
+            student: testStudent(roll: '9'),
+            client: client,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -328,6 +344,48 @@ void main() {
       expect(find.text('EMI'), findsOneWidget);
       expect(find.text(kFreePeriodSubject), findsNothing);
       expect(find.textContaining(kFreePeriodSubject), findsNothing);
+    });
+  });
+
+  group('the student timetable applies a claimed period', () {
+    testWidgets('the claimed subject and teacher are shown as CLAIMED', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final client = MockClient(
+        (request) async => jsonResponse([
+          entryJson(
+            day: 'Tuesday',
+            start: '10:15',
+            end: '11:15',
+            // The backend already replaced the printed class (PHY) with the
+            // taking teacher's subject and code.
+            subject: 'EMI',
+            faculty: 'SMG',
+            isClaimed: true,
+            claimedBy: 'SMG',
+          ),
+        ]),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TimetablePage(student: testStudent(), client: client),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Tuesday').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('EMI'), findsOneWidget);
+      expect(find.text('CLAIMED'), findsOneWidget);
+      // A claimed slot is never labelled as the printed lecture.
+      expect(find.text('Lecture'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -383,8 +441,90 @@ void main() {
       expect(find.text('PHY'), findsNothing);
     });
 
-    testWidgets('a claimed free period is shown as claimed, not available',
-        (tester) async {
+    testWidgets('a printed period is offered as OVERRIDE and confirmed first', (
+      tester,
+    ) async {
+      Map<String, dynamic>? claimBody;
+      final client = MockClient((request) async {
+        if (request.url.path == '/teacher/free-periods/claim') {
+          claimBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return jsonResponse({
+            'id': 21,
+            'claim_date': '2026-10-13',
+            'day': 'Tuesday',
+            'start_time': '10:15',
+            'end_time': '11:15',
+            'division': 'D',
+            'batch': 'D-2',
+            'subject': 'PHY',
+          }, 201);
+        }
+        if (request.url.path == '/teacher/free-periods') {
+          return jsonResponse(
+            availabilityJson(
+              day: 'Tuesday',
+              slots: [
+                slotJson(
+                  day: 'Tuesday',
+                  start: '10:15',
+                  end: '11:15',
+                  batch: 'D-2',
+                  subject: 'PHY',
+                  reason: 'Class scheduled: PHY (D-2)',
+                  canTake: true,
+                  teacherName: 'S P Kulkarni',
+                ),
+              ],
+            ),
+          );
+        }
+        return jsonResponse({'detail': 'unexpected ${request.url.path}'}, 404);
+      });
+
+      FlutterSecureStorage.setMockInitialValues(teacherStorage());
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(home: ClaimFreePeriodPage(client: client)),
+      );
+      await tester.pumpAndSettle();
+
+      // A printed class appears in the main list, as an OVERRIDE, with the
+      // teacher it would be taken from named.
+      expect(find.text('1 available'), findsOneWidget);
+      expect(find.text('CLAIM'), findsNothing);
+      expect(
+        find.textContaining('Currently taught by S P Kulkarni'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('OVERRIDE'));
+      await tester.pumpAndSettle();
+
+      // Nothing is sent until the destructive action is confirmed.
+      expect(claimBody, isNull);
+      expect(
+        find.textContaining('Are you sure you want to take over this class?'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('confirm_override')));
+      await tester.pumpAndSettle();
+
+      expect(claimBody, isNotNull, reason: 'the takeover was never sent');
+      // The printed subject is kept: this teaches the scheduled class.
+      expect(claimBody!['subject'], 'PHY');
+      expect(claimBody!['batch'], 'D-2');
+      expect(claimBody!['start_time'], '10:15');
+      expect((claimBody!['claim_date'] as String).isNotEmpty, isTrue);
+    });
+
+    testWidgets('a claimed free period is shown as claimed, not available', (
+      tester,
+    ) async {
       var claimed = false;
       final client = MockClient((request) async {
         if (request.url.path == '/teacher/free-periods/claim') {
@@ -463,8 +603,9 @@ void main() {
       expect(find.textContaining('Already claimed by you'), findsOneWidget);
     });
 
-    testWidgets('a losing claim shows the backend\'s conflict message',
-        (tester) async {
+    testWidgets('a losing claim shows the backend\'s conflict message', (
+      tester,
+    ) async {
       final client = MockClient((request) async {
         if (request.url.path == '/teacher/free-periods/claim') {
           return jsonResponse({
@@ -507,9 +648,9 @@ void main() {
       );
     });
 
-    testWidgets(
-        'a teacher with no faculty code still gets the free periods',
-        (tester) async {
+    testWidgets('a teacher with no faculty code still gets the free periods', (
+      tester,
+    ) async {
       final client = MockClient(
         (request) async => jsonResponse(
           availabilityJson(
@@ -595,8 +736,9 @@ void main() {
       expect(find.text('CLAIM'), findsNothing);
     });
 
-    testWidgets('a past date is refused with the backend\'s explanation',
-        (tester) async {
+    testWidgets('a past date is refused with the backend\'s explanation', (
+      tester,
+    ) async {
       final client = MockClient((request) async {
         if (request.url.path == '/teacher/free-periods/claim') {
           return jsonResponse({

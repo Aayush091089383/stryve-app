@@ -2101,10 +2101,28 @@ class_in_it = requests.post(
     timeout=10,
 )
 check(
-    "a period with a scheduled class cannot be claimed",
-    class_in_it.status_code == 409 and "Class scheduled" in class_in_it.text,
+    "a period with a scheduled class is taken over instead of claimed",
+    class_in_it.status_code == 201,
     class_in_it.text[:200],
 )
+check(
+    "the override is recorded for the printed class group and slot",
+    class_in_it.json().get("claim_date") == NEXT_TUESDAY_STR
+    and class_in_it.json().get("start_time") == "10:15"
+    and class_in_it.json().get("batch") == "D-2",
+    str(class_in_it.json()),
+)
+check(
+    "the override keeps the subject the sheet prints",
+    (class_in_it.json().get("subject") or "").strip() != "",
+    str(class_in_it.json()),
+)
+if class_in_it.status_code == 201:
+    requests.delete(
+        f"{BASE}/teacher/free-periods/claims/{class_in_it.json()['id']}",
+        headers=auth(smg_token),
+        timeout=10,
+    )
 
 # (The earlier per-batch free-period block was replaced by the division-wide
 # free-period tests above: a free period is one slot for the whole division.)
@@ -2172,10 +2190,22 @@ blocked_claim = requests.post(
     timeout=10,
 )
 check(
-    "and claiming it is refused",
-    blocked_claim.status_code == 409,
+    "and a printed class on that day is taken over, not claimed",
+    blocked_claim.status_code == 201,
     blocked_claim.text[:200],
 )
+check(
+    "the substitution records the class group it replaced",
+    blocked_claim.json().get("batch") == "D-2"
+    and blocked_claim.json().get("start_time") == "15:15",
+    str(blocked_claim.json()),
+)
+if blocked_claim.status_code == 201:
+    requests.delete(
+        f"{BASE}/teacher/free-periods/claims/{blocked_claim.json()['id']}",
+        headers=auth(admin_token),
+        timeout=10,
+    )
 check(
     "the teacher who holds the assignment is not blocked by their own row",
     not any(

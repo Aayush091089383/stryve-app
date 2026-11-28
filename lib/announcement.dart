@@ -1,4 +1,5 @@
 import 'assignment.dart';
+import 'utils/clock_format.dart';
 
 /// One announcement as the student feed and the poster's confirmation see it.
 ///
@@ -115,24 +116,26 @@ class Announcement {
 /// assignment cards read alike; anything unparseable is shown as-is rather than
 /// hidden.
 String formatAnnouncementDate(String raw) {
-  try {
-    final date = DateTime.parse(raw);
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${date.day} ${months[date.month - 1]} ${date.year}';
-  } catch (_) {
-    return raw;
-  }
+  // The backend stores UTC without a zone marker; reading it as UTC and
+  // converting to the device clock is what stops an evening post from being
+  // dated to the previous day.
+  final parsed = parseBackendTimestamp(raw);
+  if (parsed == null) return raw;
+
+  final date = parsed.toLocal();
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${date.day} ${months[date.month - 1]} ${date.year}';
 }

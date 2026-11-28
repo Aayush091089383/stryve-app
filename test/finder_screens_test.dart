@@ -1,10 +1,10 @@
 // Behavioural tests for the two new Student Panel finder screens.
 //
 // Everything runs against a MockClient, so the live backend is never contacted.
-// Covered: the screens open from Home, the search term is sent to the backend,
-// loading/empty/error states are distinct, a retry works, and a field the
-// official records do not contain is shown as "Not available" rather than being
-// invented.
+// Covered: the screens open from Home (the Campus Map tile opens the floor maps
+// directly), the search term is sent to the backend, loading/empty/error states
+// are distinct, a retry works, and a field the official records do not contain
+// is shown as "Not available" rather than being invented.
 
 import 'dart:convert';
 
@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:stryve/campus_map/campus_map_page.dart';
 import 'package:stryve/faculty_finder_page.dart';
 import 'package:stryve/home_page.dart';
 import 'package:stryve/lab_finder_page.dart';
@@ -46,7 +47,7 @@ Map<String, dynamic> facultyJson({
   String? roleNote = 'Class Coordinator (Division D)',
   bool verified = true,
   String? displaySubject = 'M-1',
-  String location = 'Cabin: B-204',
+  String? location = 'Cabin: B-204',
   String? phone,
   String? gmail,
   String? cabinNumber = 'B-204',
@@ -201,6 +202,56 @@ void main() {
       expect(find.text('Not in cabin'), findsOneWidget);
       expect(find.text('Office'), findsNothing);
       expect(find.text('Full name'), findsNothing);
+    });
+
+    testWidgets('a teacher who hides their location shows no Location row', (
+      tester,
+    ) async {
+      final client = MockClient(
+        (request) async => jsonResponse([
+          facultyJson(id: 1, code: 'SMG', location: 'B-204'),
+          // The backend sends null when the teacher switched the location
+          // off, so the student simply has no row to read.
+          facultyJson(id: 2, code: 'SPG', roleNote: null, location: null),
+        ]),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
+      );
+      await pumpUntilFound(tester, find.text('SMG'));
+
+      expect(find.text('B-204'), findsOneWidget);
+      expect(find.text('Location'), findsOneWidget);
+      expect(find.textContaining('Not available'), findsNothing);
+    });
+
+    testWidgets('the refresh action re-reads the directory', (tester) async {
+      var location = 'B-204';
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        return jsonResponse([facultyJson(location: location)]);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FacultyFinderPage(student: testStudent(), client: client),
+        ),
+      );
+      await pumpUntilFound(tester, find.text('B-204'));
+
+      // The teacher saves a new room on their own phone; the student pulls the
+      // directory again and sees it without leaving the screen.
+      location = 'Block-11, M308';
+      await tester.tap(find.byKey(const Key('faculty_refresh')));
+      await tester.pumpAndSettle();
+
+      expect(calls, greaterThanOrEqualTo(2));
+      expect(find.text('Block-11, M308'), findsOneWidget);
+      expect(find.text('B-204'), findsNothing);
     });
 
     testWidgets('sends the search term to the backend', (tester) async {
@@ -394,7 +445,7 @@ void main() {
   });
 
   group('Student home entry points', () {
-    testWidgets('Home offers Faculty Finder and Labs, and opens the finder', (
+    testWidgets('Home offers Faculty Finder and the Campus Map tile', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1080, 2400);
@@ -410,7 +461,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       await pumpUntilFound(tester, find.text('Faculty Finder'));
-      expect(find.text('Labs'), findsOneWidget);
+      // The old "Labs" tile is the Campus Map now, and nothing on Home is still
+      // called Labs.
+      expect(find.text('Campus Map'), findsOneWidget);
+      expect(find.text('Labs'), findsNothing);
 
       await tester.tap(find.text('Faculty Finder'));
       await tester.pump();
@@ -420,6 +474,34 @@ void main() {
 
       // Drain the finder's own (failing) request before the test ends.
       await tester.pumpAndSettle(const Duration(seconds: 1));
+    });
+
+    testWidgets('the Campus Map tile opens the floor maps, never Lab Finder', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(home: HomePage(student: testStudent())),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await pumpUntilFound(
+        tester,
+        find.byKey(const Key('home_campus_map_card')),
+      );
+
+      await tester.tap(find.byKey(const Key('home_campus_map_card')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.byType(CampusMapPage), findsOneWidget);
+      // The direct route skips the finder and its single M308 card.
+      expect(find.byType(LabFinderPage), findsNothing);
+      expect(find.text('Lab Finder'), findsNothing);
+
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
     });
   });
 }

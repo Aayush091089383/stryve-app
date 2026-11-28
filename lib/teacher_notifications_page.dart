@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
 
 import 'config/environment.dart';
 import 'services/teacher_auth_service.dart';
@@ -455,26 +456,10 @@ class _TeacherNotificationsPageState extends State<TeacherNotificationsPage> {
     }
   }
 
-  /// "19 Oct 2026, 10:42" - the backend stores UTC, the teacher reads local time.
-  static String _formatTimestamp(DateTime timestamp) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final local = timestamp.toLocal();
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '${local.day} ${months[local.month - 1]} ${local.year}, '
-        '$hour:$minute';
-  }
+  /// "19 Oct 2026, 10:42 AM" - the backend stores UTC, the teacher reads local
+  /// time, and the clock is the 12-hour one every other screen uses.
+  static String _formatTimestamp(DateTime timestamp) =>
+      _timestampFormat.format(timestamp.toLocal());
+
+  static final DateFormat _timestampFormat = DateFormat('d MMM yyyy, h:mm a');
 }

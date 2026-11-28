@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'config/environment.dart';
 import 'role_selection_page.dart';
 import 'services/auth_service.dart';
+import 'services/feed_events.dart';
 import 'student.dart';
 import 'utils/glass_container.dart';
 import 'utils/teacher_api.dart';
@@ -77,36 +78,77 @@ class FacultyFinderPage extends StatefulWidget {
   State<FacultyFinderPage> createState() => _FacultyFinderPageState();
 }
 
-class _FacultyFinderPageState extends State<FacultyFinderPage> {
+class _FacultyFinderPageState extends State<FacultyFinderPage>
+    with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   http.Client? _ownedClient;
   http.Client get _client => widget.client ?? (_ownedClient ??= http.Client());
 
   List<FacultyRecord> _faculty = const [];
   bool _isLoading = true;
+  bool _isFetching = false;
   String? _errorMessage;
   String _query = '';
+
+  /// What the last successful load rendered, so a silent refresh (returning to
+  /// the app, a feed event) only rebuilds when something actually changed.
+  String _signature = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    FeedEvents.assignmentsChanged.addListener(_onFeedEvent);
     _fetchFaculty();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FeedEvents.assignmentsChanged.removeListener(_onFeedEvent);
     _ownedClient?.close();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchFaculty({String? query}) async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back to the app is the moment a teacher's saved room is most
+    // likely to have changed: re-read, but never blank the list for it.
+    if (state == AppLifecycleState.resumed) _refreshSilently();
+  }
+
+  void _onFeedEvent() => _refreshSilently();
+
+  /// Re-reads the directory without a spinner and without touching the list
+  /// unless a value the screen shows has changed.
+  Future<void> _refreshSilently() async {
+    if (!mounted || _isLoading || _isFetching) return;
+    await _fetchFaculty(silent: true);
+  }
+
+  String _signatureOf(List<FacultyRecord> records) => records
+      .map(
+        (record) =>
+            '${record.id}|${record.location}|${record.phone}|'
+            '${record.gmail}|${record.roleNote}|${record.displaySubject}',
+      )
+      .join(';');
+
+  Future<void> _fetchFaculty({String? query, bool silent = false}) async {
+    if (_isFetching) return;
+
     final effectiveQuery = query ?? _query;
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-      _query = effectiveQuery;
-    });
+    if (!silent) {
+      _isFetching = true;
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+        _query = effectiveQuery;
+      });
+    } else {
+      _isFetching = true;
+    }
 
     try {
       final response = await _client
@@ -132,10 +174,14 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
       }
 
       if (response.statusCode != 200) {
-        setState(() {
-          _errorMessage = teacherMessageFromBody(response);
-          _isLoading = false;
-        });
+        // A silent refresh keeps what is on screen: a refusal is no reason to
+        // remove a directory the student is reading.
+        if (!silent) {
+          setState(() {
+            _errorMessage = teacherMessageFromBody(response);
+            _isLoading = false;
+          });
+        }
         return;
       }
 
@@ -147,16 +193,24 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
                 .toList()
           : <FacultyRecord>[];
 
+      final signature = _signatureOf(records);
+      if (silent && signature == _signature) return;
+
       setState(() {
         _faculty = records;
+        _signature = signature;
+        _errorMessage = null;
         _isLoading = false;
       });
     } catch (_) {
       if (!mounted) return;
+      if (silent) return;
       setState(() {
         _errorMessage = kTeacherUnreachableMessage;
         _isLoading = false;
       });
+    } finally {
+      _isFetching = false;
     }
   }
 
@@ -164,7 +218,17 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
-      appBar: const GlassAppBar(title: Text('Faculty Finder')),
+      appBar: GlassAppBar(
+        title: const Text('Faculty Finder'),
+        actions: [
+          IconButton(
+            key: const Key('faculty_refresh'),
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh',
+            onPressed: _isLoading ? null : () => _fetchFaculty(),
+          ),
+        ],
+      ),
       body: GlassBackground(
         child: SafeArea(
           child: Column(
@@ -306,10 +370,14 @@ class _FacultyFinderPageState extends State<FacultyFinderPage> {
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 30),
-      itemCount: _faculty.length,
-      itemBuilder: (context, index) => _buildCard(_faculty[index]),
+    return RefreshIndicator(
+      onRefresh: () => _fetchFaculty(),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 30),
+        itemCount: _faculty.length,
+        itemBuilder: (context, index) => _buildCard(_faculty[index]),
+      ),
     );
   }
 

@@ -22,6 +22,7 @@ import 'package:http/testing.dart';
 import 'package:stryve/assignment_pdf_viewer_page.dart';
 import 'package:stryve/assignments_page.dart';
 import 'package:stryve/services/api_cache.dart';
+import 'package:stryve/services/feed_events.dart';
 import 'package:stryve/student.dart';
 import 'package:stryve/utils/glass_container.dart';
 import 'package:stryve/utils/video_surface.dart';
@@ -80,6 +81,7 @@ Future<void> pumpAssignments(
   Size size = const Size(1080, 2400),
   bool embedded = false,
   double bottomInset = 0,
+  VoidCallback? onFeedChanged,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
@@ -92,6 +94,7 @@ Future<void> pumpAssignments(
         client: client,
         embedded: embedded,
         bottomInset: bottomInset,
+        onFeedChanged: onFeedChanged,
       ),
     ),
   );
@@ -469,5 +472,147 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     await openFolder(tester, 'MATH');
     expect(find.text('Problem Set 4'), findsOneWidget);
+  });
+
+  // Live refresh: the screen re-reads itself while it is open, and does so
+  // without replacing the list with a spinner or rebuilding when nothing
+  // changed. Every case below is a MockClient; no live backend is contacted.
+  group('live refresh', () {
+    /// Two responses: the first list, then the first list plus one upload.
+    http.Client growingApi() {
+      var calls = 0;
+      return MockClient((_) async {
+        calls++;
+        return ok([
+          assignmentJson(id: 1, subject: 'MATH', title: 'Problem Set 4'),
+          if (calls > 1)
+            assignmentJson(
+              id: 2,
+              subject: 'PHY',
+              title: 'Lab Report',
+              dueDate: '2026-10-28',
+              hasAttachment: false,
+              originalName: null,
+            ),
+        ]);
+      });
+    }
+
+    testWidgets('a periodic sync shows a new assignment without a reload', (
+      tester,
+    ) async {
+      await pumpAssignments(tester, growingApi());
+      // Let the loading -> content cross-fade finish, so the spinner found
+      // below would be a genuine reload and not the outgoing frame.
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('MATH'), findsOneWidget);
+      expect(find.text('PHY'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // The page's own interval (20s) elapses; nothing on screen is swapped
+      // for a loading state while the re-read happens.
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pump();
+
+      expect(find.text('PHY'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // Dispose the page so its timer cannot outlive the test.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('a sync that finds the same list rebuilds nothing', (
+      tester,
+    ) async {
+      var calls = 0;
+      var feedPings = 0;
+      final client = MockClient((_) async {
+        calls++;
+        return ok([
+          assignmentJson(id: 1, subject: 'MATH', title: 'Problem Set 4'),
+        ]);
+      });
+
+      await pumpAssignments(
+        tester,
+        client,
+        onFeedChanged: () => feedPings++,
+      );
+      final heading = tester.widget<Text>(find.text('All Assignments'));
+      final before = calls;
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pump();
+
+      expect(calls, greaterThan(before), reason: 'the poll did run');
+      expect(
+        feedPings,
+        0,
+        reason: 'an unchanged list must not refresh the badge',
+      );
+      expect(
+        identical(tester.widget<Text>(find.text('All Assignments')), heading),
+        isTrue,
+        reason: 'identical rows must not cause a rebuild',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('a sync that finds a new upload refreshes the badge too', (
+      tester,
+    ) async {
+      var feedPings = 0;
+
+      await pumpAssignments(
+        tester,
+        growingApi(),
+        onFeedChanged: () => feedPings++,
+      );
+
+      await tester.pump(const Duration(seconds: 21));
+      await tester.pump();
+
+      expect(find.text('PHY'), findsOneWidget);
+      expect(feedPings, 1, reason: 'the list changed, so the bell is stale');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('coming back to the app refetches the list', (tester) async {
+      await pumpAssignments(tester, growingApi());
+      expect(find.text('PHY'), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('PHY'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('an in-app feed event refreshes the list immediately', (
+      tester,
+    ) async {
+      await pumpAssignments(tester, growingApi());
+      expect(find.text('PHY'), findsNothing);
+
+      // What the teacher-upload screen (or a foreground push) does.
+      FeedEvents.notifyChanged();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('PHY'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
   });
 }

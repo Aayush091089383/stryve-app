@@ -164,6 +164,15 @@ class Teacher(Base):
     # refuses timetable-derived features instead of guessing.
     short_code = Column(String, unique=True, index=True, nullable=True)
 
+    # Where the teacher is right now, as they typed it ("B-204", "Block-11
+    # M308"). Free text on purpose: the app never guesses a room, the teacher
+    # states it. ``show_location`` is the student-facing switch: clearing or
+    # hiding it removes the location from the Faculty Finder immediately.
+    manual_location = Column(String, nullable=True)
+    show_location = Column(
+        Boolean, default=True, nullable=False, server_default="1"
+    )
+
     # Configurable permission: may this teacher review student registrations?
     # Admins always may (role == "admin"); a regular teacher only when this is
     # true. Default is False so a new account is never silently given approval

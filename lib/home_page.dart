@@ -8,13 +8,14 @@ import 'package:http/http.dart' as http;
 import 'announcements_page.dart';
 import 'assignments_page.dart';
 import 'config/environment.dart';
+import 'campus_map/campus_map_page.dart';
 import 'faculty_finder_page.dart';
-import 'lab_finder_page.dart';
 import 'notifications_page.dart';
 import 'role_selection_page.dart';
 import 'schedule_change.dart';
 import 'services/api_cache.dart';
 import 'services/auth_service.dart';
+import 'services/feed_events.dart';
 import 'services/notification_service.dart';
 import 'services/push_notification_service.dart';
 import 'student.dart';
@@ -80,7 +81,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int selectedIndex = 0;
 
   /// When the system back request last asked to leave. A second request within
@@ -159,6 +160,11 @@ class _HomePageState extends State<HomePage> {
     _pages[0] = _buildPage(0);
     _fetchNotifications();
 
+    // The bell follows the same signal as the Assignments list: a foreground
+    // push, an upload made in this app, or a resume refreshes the badge at once.
+    WidgetsBinding.instance.addObserver(this);
+    FeedEvents.assignmentsChanged.addListener(_onFeedEvent);
+
     // Register this phone for push on top of the in-app feed. Best effort:
     // a missing Firebase project, denied permission or unreachable backend
     // leaves the bell exactly as it was.
@@ -168,16 +174,31 @@ class _HomePageState extends State<HomePage> {
         // A push that lands while the app is open means the feed changed;
         // refresh the badge, but do not raise a second tray alert for a row
         // the push just announced.
-        onMessage: () => unawaited(_fetchNotifications(alert: false)),
+        onMessage: FeedEvents.notifyChanged,
       ),
     );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FeedEvents.assignmentsChanged.removeListener(_onFeedEvent);
     _pushNotifications?.dispose();
     _ownedNotificationClient?.close();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back to the app: one signal refreshes both the badge (through
+    // [_onFeedEvent]) and a mounted Assignments tab (through its own listener),
+    // instead of each surface guessing when to poll.
+    if (state == AppLifecycleState.resumed) FeedEvents.notifyChanged();
+  }
+
+  void _onFeedEvent() {
+    if (!mounted) return;
+    unawaited(_fetchNotifications(alert: false));
   }
 
   /// Loads the feed and, when asked, raises a tray alert for the newest unread
@@ -200,7 +221,12 @@ class _HomePageState extends State<HomePage> {
           .toList();
 
       if (!mounted) return;
-      setState(() => _notifications = loaded);
+
+      // A poll that found the same rows must not rebuild Home - an unchanged
+      // badge is not a reason to repaint the whole shell.
+      if (_feedSignatureOf(loaded) != _feedSignatureOf(_notifications)) {
+        setState(() => _notifications = loaded);
+      }
 
       final unread = loaded.where((n) => !n.isRead).toList();
       if (!alert || unread.isEmpty) return;
@@ -214,6 +240,10 @@ class _HomePageState extends State<HomePage> {
       // Leave the previous badge in place; nothing here may break Home.
     }
   }
+
+  /// Ids and read flags: everything the bell badge depends on.
+  static String _feedSignatureOf(List<StudentNotification> rows) =>
+      rows.map((row) => '${row.id}|${row.isRead ? 1 : 0}').join(',');
 
   Future<void> _openNotifications() async {
     if (_openingNotifications) return;
@@ -245,6 +275,8 @@ class _HomePageState extends State<HomePage> {
           client: widget.client,
           embedded: true,
           bottomInset: _navInset,
+          // A silent sync that found a new assignment also refreshes the bell.
+          onFeedChanged: _onFeedEvent,
         );
       case 2:
         return ProfilePage(student: widget.student);
@@ -840,8 +872,8 @@ class _HomeTabState extends State<_HomeTab> {
       final who = label.isEmpty ? 'A teacher' : label;
       final subject = (change.subject ?? '').trim();
       final body = subject.isEmpty
-          ? 'Free period claimed by $who from ${change.time}'
-          : 'Free period claimed by $who for $subject from ${change.time}';
+          ? 'Free period claimed by $who from ${change.timeLabel}'
+          : 'Free period claimed by $who for $subject from ${change.timeLabel}';
       unawaited(_notifications.showScheduleChange('Schedule change', body));
     }
   }
@@ -912,311 +944,316 @@ class _HomeTabState extends State<_HomeTab> {
           100 + widget.bottomInset,
         ),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Welcome. The greeting is the only identity line on Home: only the
-          // first token of the stored name is shown, so a registry row stored
-          // family-name-first (`SHINDE AJAY ANGATRAO`) greets with the surname.
-          // The full details live on the Profile tab.
-          Text(
-            'Good $greeting $firstName',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-              color: GlassColors.headingOf(context),
-              letterSpacing: -0.5,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Welcome. The greeting is the only identity line on Home: only the
+            // first token of the stored name is shown, so a registry row stored
+            // family-name-first (`SHINDE AJAY ANGATRAO`) greets with the surname.
+            // The full details live on the Profile tab.
+            Text(
+              'Good $greeting $firstName',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                color: GlassColors.headingOf(context),
+                letterSpacing: -0.5,
+              ),
             ),
-          ),
 
-          // The "AAYUSH SHANTARAM TITAME \u2022 AI&DS \u2022 D" line used to sit
-          // here. It duplicated the greeting and cluttered the header, so it
-          // was removed on request; the greeting carries the name and the full
-          // details remain on the Profile tab.
-          const SizedBox(height: 28),
+            // The "AAYUSH SHANTARAM TITAME \u2022 AI&DS \u2022 D" line used to sit
+            // here. It duplicated the greeting and cluttered the header, so it
+            // was removed on request; the greeting carries the name and the full
+            // details remain on the Profile tab.
+            const SizedBox(height: 28),
 
-          // Next Up - the next two lectures of the student's own Division D
-          // timetable (batch filtering is decided server-side). The whole day
-          // no longer lives here: see [_upNext] for the rolling window.
-          Text(
-            "Today's Schedule",
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: GlassColors.headingOf(context),
+            // Next Up - the next two lectures of the student's own Division D
+            // timetable (batch filtering is decided server-side). The whole day
+            // no longer lives here: see [_upNext] for the rolling window.
+            Text(
+              "Today's Schedule",
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: GlassColors.headingOf(context),
+              ),
             ),
-          ),
 
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
 
-          AnimatedSwitcher(
-            duration: motionDuration(context, kMotionStandard),
-            switchInCurve: Curves.easeOut,
-            switchOutCurve: Curves.easeIn,
-            child: _isLoadingSchedule
-                ? const GlassCard(
-                    key: ValueKey('schedule-loading'),
-                    padding: EdgeInsets.all(16),
-                    margin: EdgeInsets.zero,
-                    borderRadius: 16,
-                    // Tuned from 15 to 8 for perf; measure before reverting.
-                    blurStrength: 8,
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: CircularProgressIndicator(
-                          color: GlassColors.primaryBlue,
-                        ),
-                      ),
-                    ),
-                  )
-                : _scheduleError != null
-                ? GlassCard(
-                    key: ValueKey('schedule-error-${_scheduleError ?? ''}'),
-                    padding: const EdgeInsets.all(16),
-                    margin: EdgeInsets.zero,
-                    borderRadius: 16,
-                    blurStrength: 8,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _scheduleError!,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: GlassColors.secondaryTextOf(context),
+            AnimatedSwitcher(
+              duration: motionDuration(context, kMotionStandard),
+              switchInCurve: Curves.easeOut,
+              switchOutCurve: Curves.easeIn,
+              child: _isLoadingSchedule
+                  ? const GlassCard(
+                      key: ValueKey('schedule-loading'),
+                      padding: EdgeInsets.all(16),
+                      margin: EdgeInsets.zero,
+                      borderRadius: 16,
+                      // Tuned from 15 to 8 for perf; measure before reverting.
+                      blurStrength: 8,
+                      child: Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: CircularProgressIndicator(
+                            color: GlassColors.primaryBlue,
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          width: 140,
-                          child: GlassOutlinedButton(
-                            onPressed: _fetchToday,
-                            height: 40,
-                            borderRadius: 12,
-                            child: const Text(
-                              'Try Again',
-                              style: TextStyle(fontSize: 13),
+                      ),
+                    )
+                  : _scheduleError != null
+                  ? GlassCard(
+                      key: ValueKey('schedule-error-${_scheduleError ?? ''}'),
+                      padding: const EdgeInsets.all(16),
+                      margin: EdgeInsets.zero,
+                      borderRadius: 16,
+                      blurStrength: 8,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _scheduleError!,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: GlassColors.secondaryTextOf(context),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  )
-                : nextUp.isEmpty
-                ? GlassCard(
-                    key: const ValueKey('schedule-empty'),
-                    padding: const EdgeInsets.all(16),
-                    margin: EdgeInsets.zero,
-                    borderRadius: 16,
-                    blurStrength: 8,
-                    // Deliberately text only - no icon, no second line.
-                    child: Text(
-                      "You're all caught up for today!",
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: GlassColors.secondaryTextOf(context),
-                      ),
-                    ),
-                  )
-                : Column(
-                    key: const ValueKey('schedule-list'),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: nextUp
-                        .map(
-                          (entry) => Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: GlassCard(
-                              padding: const EdgeInsets.all(16),
-                              margin: EdgeInsets.zero,
-                              borderRadius: 16,
-                              blurStrength: 8,
-                              child: Row(
-                                children: [
-                                  GlassContainer(
-                                    width: 52,
-                                    height: 52,
-                                    borderRadius: 14,
-                                    padding: EdgeInsets.zero,
-                                    blurStrength: 15,
-                                    opacity: 0.7,
-                                    borderOpacity: 0.4,
-                                    child: Icon(
-                                      entry.entryType == 'practical'
-                                          ? Icons.science_rounded
-                                          : Icons.menu_book_rounded,
-                                      size: 26,
-                                      color: GlassColors.primaryBlue,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          entry.subject,
-                                          style: TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.bold,
-                                            color: GlassColors.headingOf(
-                                              context,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          '${entry.time}'
-                                          '${entry.faculty != null && entry.faculty!.isNotEmpty ? ' \u2022 ${entry.faculty}' : ''}',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            color: GlassColors.secondaryTextOf(
-                                              context,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          entry.entryType == 'practical'
-                                              ? 'Practical \u2022 ${entry.batch}'
-                                              : 'Lecture \u2022 whole division',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: GlassColors.primaryBlue,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: 140,
+                            child: GlassOutlinedButton(
+                              onPressed: _fetchToday,
+                              height: 40,
+                              borderRadius: 12,
+                              child: const Text(
+                                'Try Again',
+                                style: TextStyle(fontSize: 13),
                               ),
                             ),
                           ),
-                        )
-                        .toList(),
-                  ),
-          ),
-
-          const SizedBox(height: 28),
-
-          // Quick Access
-          Text(
-            'Quick Access',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: GlassColors.headingOf(context),
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // Simple non-scrollable grid replacement. Five cards, two per row,
-          // with the fifth (Announcements) full width in the last row. Tasks
-          // is not here: the Assignments tab is the way in.
-          Row(
-            children: [
-              Expanded(
-                child: _glassQuickCard(
-                  icon: Icons.calendar_month_rounded,
-                  title: 'Timetable',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => TimetablePage(student: student),
+                        ],
                       ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _glassQuickCard(
-                  key: const Key('home_attendance_card'),
-                  icon: Icons.bar_chart_rounded,
-                  title: 'Attendance',
-                  onTap: widget.onOpenAttendance,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _glassQuickCard(
-                  icon: Icons.person_search_rounded,
-                  title: 'Faculty Finder',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => FacultyFinderPage(student: student),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _glassQuickCard(
-                  icon: Icons.science_rounded,
-                  title: 'Labs',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => LabFinderPage(student: student),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _glassQuickCard(
-                  icon: Icons.campaign_rounded,
-                  title: 'Announcements',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => AnnouncementsPage(
-                          student: student,
-                          client: widget.client,
+                    )
+                  : nextUp.isEmpty
+                  ? GlassCard(
+                      key: const ValueKey('schedule-empty'),
+                      padding: const EdgeInsets.all(16),
+                      margin: EdgeInsets.zero,
+                      borderRadius: 16,
+                      blurStrength: 8,
+                      // Deliberately text only - no icon, no second line.
+                      child: Text(
+                        "You're all caught up for today!",
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: GlassColors.secondaryTextOf(context),
                         ),
                       ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 28),
-
-          // Latest Update
-          Text(
-            'Latest Update',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: GlassColors.headingOf(context),
+                    )
+                  : Column(
+                      key: const ValueKey('schedule-list'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: nextUp
+                          .map(
+                            (entry) => Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: GlassCard(
+                                padding: const EdgeInsets.all(16),
+                                margin: EdgeInsets.zero,
+                                borderRadius: 16,
+                                blurStrength: 8,
+                                child: Row(
+                                  children: [
+                                    GlassContainer(
+                                      width: 52,
+                                      height: 52,
+                                      borderRadius: 14,
+                                      padding: EdgeInsets.zero,
+                                      blurStrength: 15,
+                                      opacity: 0.7,
+                                      borderOpacity: 0.4,
+                                      child: Icon(
+                                        entry.entryType == 'practical'
+                                            ? Icons.science_rounded
+                                            : Icons.menu_book_rounded,
+                                        size: 26,
+                                        color: GlassColors.primaryBlue,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 16),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            entry.subject,
+                                            style: TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.bold,
+                                              color: GlassColors.headingOf(
+                                                context,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '${entry.time}'
+                                            '${entry.faculty != null && entry.faculty!.isNotEmpty ? ' \u2022 ${entry.faculty}' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              color:
+                                                  GlassColors.secondaryTextOf(
+                                                    context,
+                                                  ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            entry.entryType == 'practical'
+                                                ? 'Practical \u2022 ${entry.batch}'
+                                                : 'Lecture \u2022 whole division',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: GlassColors.primaryBlue,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
             ),
-          ),
 
-          const SizedBox(height: 14),
+            const SizedBox(height: 28),
 
-          _buildLatestUpdate(),
-        ],
+            // Quick Access
+            Text(
+              'Quick Access',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: GlassColors.headingOf(context),
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // Simple non-scrollable grid replacement. Five cards, two per row,
+            // with the fifth (Announcements) full width in the last row. Tasks
+            // is not here: the Assignments tab is the way in.
+            Row(
+              children: [
+                Expanded(
+                  child: _glassQuickCard(
+                    icon: Icons.calendar_month_rounded,
+                    title: 'Timetable',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => TimetablePage(student: student),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _glassQuickCard(
+                    key: const Key('home_attendance_card'),
+                    icon: Icons.bar_chart_rounded,
+                    title: 'Attendance',
+                    onTap: widget.onOpenAttendance,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _glassQuickCard(
+                    icon: Icons.person_search_rounded,
+                    title: 'Faculty Finder',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => FacultyFinderPage(student: student),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  // The old "Labs" tile. It opens the floor maps directly now:
+                  // the Lab Finder's single room card (M308) is no longer an
+                  // entry point, so the tile carries the map's own name.
+                  child: _glassQuickCard(
+                    key: const Key('home_campus_map_card'),
+                    icon: Icons.map_outlined,
+                    title: 'Campus Map',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const CampusMapPage(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _glassQuickCard(
+                    icon: Icons.campaign_rounded,
+                    title: 'Announcements',
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => AnnouncementsPage(
+                            student: student,
+                            client: widget.client,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 28),
+
+            // Latest Update
+            Text(
+              'Latest Update',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: GlassColors.headingOf(context),
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            _buildLatestUpdate(),
+          ],
         ),
       ),
     );
@@ -1387,8 +1424,8 @@ class _HomeTabState extends State<_HomeTab> {
                           // only say a period was claimed.
                           change.hasSubject
                               ? '${change.claimedByLabel} claimed '
-                                    '${change.time} for ${change.subject}'
-                              : '${change.time} · Claimed by '
+                                    '${change.timeLabel} for ${change.subject}'
+                              : '${change.timeLabel} · Claimed by '
                                     '${change.claimedByLabel}',
                           style: TextStyle(
                             fontSize: 12,

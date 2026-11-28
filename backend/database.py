@@ -164,6 +164,7 @@ ADDITIVE_TEACHER_COLUMNS = {
     "cabin_number": "VARCHAR",
     "display_subject": "VARCHAR",
     "manual_location": "VARCHAR",
+    "show_location": "BOOLEAN DEFAULT TRUE",
     "phone_number": "VARCHAR",
     "is_phone_verified": "BOOLEAN DEFAULT FALSE",
     "personal_email": "VARCHAR",

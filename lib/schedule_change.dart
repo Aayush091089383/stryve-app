@@ -1,3 +1,5 @@
+import 'utils/clock_format.dart';
+
 /// One claimed free period, from `GET /student/schedule-changes`.
 ///
 /// The backend already scopes the list to today's claims for the student's own
@@ -51,8 +53,17 @@ class ScheduleChange {
   String get claimedByLabel =>
       claimedByCode.trim().isEmpty ? claimedByName : claimedByCode.trim();
 
-  bool get hasCancelledSubject =>
-      (cancelledSubject ?? '').trim().isNotEmpty;
+  /// [time] on the app's 12-hour clock ("2:15 PM - 3:15 PM").
+  ///
+  /// The raw 24-hour pair is kept in [time] because Home still compares it with
+  /// the clock to decide whether a period has ended; only the display converts.
+  String get timeLabel {
+    final parts = time.split('-');
+    if (parts.length != 2) return time;
+    return '${formatClock(parts[0].trim())} - ${formatClock(parts[1].trim())}';
+  }
+
+  bool get hasCancelledSubject => (cancelledSubject ?? '').trim().isNotEmpty;
 
   bool get hasSubject => (subject ?? '').trim().isNotEmpty;
 

@@ -296,6 +296,152 @@
     .grid-2 { grid-template-columns: minmax(0, 1fr); }
   }
 
+  /* ------------------------------------- periods / timetable / directory */
+  .slot-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: rgba(11, 18, 36, 0.55);
+  }
+
+  .slot-row + .slot-row { margin-top: 10px; }
+
+  .slot-main { flex: 1; min-width: 0; }
+
+  .slot-main strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 650;
+  }
+
+  .slot-main > span {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  .slot-main .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
+  }
+
+  .slot-main .meta span {
+    margin: 0;
+    font-size: 11.5px;
+  }
+
+  .chip {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    color: var(--text);
+    background: rgba(79, 140, 255, 0.14);
+  }
+
+  .chip.free { color: #e2dcff; background: rgba(122, 92, 255, 0.18); }
+
+  .chip.claimed {
+    color: #d6ffe6;
+    background: var(--success-soft);
+    border-color: rgba(74, 222, 128, 0.32);
+  }
+
+  .chip.quiet {
+    color: var(--muted);
+    background: transparent;
+    font-weight: 500;
+  }
+
+  .dir-item {
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: rgba(11, 18, 36, 0.55);
+  }
+
+  .dir-item + .dir-item { margin-top: 10px; }
+
+  .dir-item h3 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 650;
+  }
+
+  .dir-item p {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
+  .dir-item .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .switch-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .switch-row input {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--accent);
+    flex: none;
+  }
+
+  .day-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .day-tabs button.active {
+    color: #fff;
+    background: var(--accent-soft);
+    border-color: rgba(79, 140, 255, 0.38);
+  }
+
+  .notif-row {
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: rgba(11, 18, 36, 0.55);
+  }
+
+  .notif-row + .notif-row { margin-top: 10px; }
+
+  .notif-row.unread { border-color: rgba(79, 140, 255, 0.4); }
+
+  .notif-row strong { display: block; font-size: 13.5px; }
+
+  .notif-row p {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+
   .section-head {
     display: flex;
     align-items: baseline;
@@ -1266,6 +1412,14 @@
         <span>Assignments</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="s-timetable" data-audience="student" id="navStudentTimetable" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M4 5h16v15H4z"/><path d="M4 9.5h16"/><path d="M9 5v15"/>
+        </svg>
+        <span>Timetable</span>
+      </button>
+
       <button class="nav-item" type="button" data-tab="announcements" data-audience="staff" id="tab-announcements">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -1302,6 +1456,14 @@
         <span>Attendance</span>
       </button>
 
+      <button class="nav-item" type="button" data-tab="periods" data-audience="staff" id="navPeriods">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/><path d="M12 3v1.5"/>
+        </svg>
+        <span>Periods</span>
+      </button>
+
       <button class="nav-item" type="button" data-tab="schedule-changes" data-audience="staff" id="tab-schedule-changes">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -1336,6 +1498,24 @@
           <path d="M17.2 14.7c1.9.5 3.3 1.9 3.3 4.3"/>
         </svg>
         <span>Teacher management</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="directory" data-audience="all">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/>
+          <circle cx="12" cy="10" r="2.6"/>
+        </svg>
+        <span>Directory</span>
+      </button>
+
+      <button class="nav-item" type="button" data-tab="notifications" data-audience="all" id="navNotifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+          <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/>
+        </svg>
+        <span>Notifications</span>
+        <span class="badge" id="notifBadge" hidden>0</span>
       </button>
 
       <button class="nav-item" type="button" data-tab="profile" data-audience="all">
@@ -1778,14 +1958,16 @@
         <section class="panel" id="panel-schedule-changes">
           <section class="card">
             <div class="section-head">
-              <h2>Claimed free periods</h2>
+              <h2>Schedule changes</h2>
               <button class="ghost small" id="scRefresh" type="button">Refresh</button>
             </div>
             <p class="hint">
-              Every free period a teacher has claimed on the chosen date. A claim with no
-              batch covers the whole division. Teachers can release their own claims;
-              administrators can release any of them. Releasing here is the same action as
-              releasing it in the app - the slot becomes claimable again immediately.
+              Every period a teacher has claimed on the chosen date: either a free period
+              turned into a new class, or a substitution where a teacher takes over a
+              printed lecture. A claim with no batch covers the whole division. Teachers can
+              release their own claims; administrators can release any of them. Releasing
+              here is the same action as releasing it in the app - the slot returns to the
+              timetable immediately.
             </p>
 
             <div class="row">
@@ -1817,7 +1999,7 @@
                     <th scope="col">Time</th>
                     <th scope="col">Division</th>
                     <th scope="col">Batch</th>
-                    <th scope="col">Subject</th>
+                    <th scope="col">Change</th>
                     <th scope="col">Claimed by</th>
                     <th scope="col">Actions</th>
                   </tr>
@@ -2066,6 +2248,163 @@
         </section>
 
         <!-- ------------------------------------------------------ profile -->
+        <!-- ------------------------------------------ claim / take a period -->
+        <section class="panel" id="panel-periods">
+          <div class="grid-2">
+            <section class="card">
+              <div class="section-head">
+                <h2>Claim or take a period</h2>
+                <button class="ghost small" id="periodsRefresh" type="button">Refresh</button>
+              </div>
+              <p class="hint">
+                A free period (the sheet prints it as “RELM”) is free for every class
+                group, so any active teacher may claim it. A period that already has a
+                class can still be taken over — your subject replaces the printed one on
+                the student timetable immediately.
+              </p>
+
+              <div class="row">
+                <div class="field">
+                  <label for="periodDate">Date</label>
+                  <input id="periodDate" type="date" />
+                </div>
+                <div class="field">
+                  <label for="periodSubject">Your subject (optional)</label>
+                  <input id="periodSubject" type="text" maxlength="60" placeholder="e.g. EMI" />
+                </div>
+              </div>
+
+              <p class="hint" id="periodsCount">Not loaded</p>
+              <div id="periodsMessage" class="message" role="status" aria-live="polite"></div>
+              <div id="periodsList">
+                <p class="state">Open this tab to load periods.</p>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="section-head">
+                <h2>My claimed periods</h2>
+                <button class="ghost small" id="periodClaimsRefresh" type="button">Refresh</button>
+              </div>
+              <p class="hint">
+                Periods you hold on this date. Releasing one frees the slot for other
+                teachers straight away.
+              </p>
+              <div id="periodClaimsList"><p class="state">Not loaded.</p></div>
+              <div id="periodClaimsMessage" class="message" role="status" aria-live="polite"></div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ---------------------------------------- student weekly timetable -->
+        <section class="panel" id="panel-s-timetable">
+          <section class="card">
+            <div class="section-head">
+              <h2>Your week</h2>
+              <button class="ghost small" id="timetableRefresh" type="button">Refresh</button>
+            </div>
+            <p class="hint">
+              The full printed week for your division and batch. A period a teacher
+              claimed or took today is already replaced with their subject and labelled
+              CLAIMED.
+            </p>
+            <div class="day-tabs" id="timetableDays" role="tablist" aria-label="Day"></div>
+            <div id="timetableList">
+              <p class="state">Open this tab to load your timetable.</p>
+            </div>
+            <div id="timetableMessage" class="message" role="status" aria-live="polite"></div>
+          </section>
+        </section>
+
+        <!-- ------------------------------- faculty, rooms and my location -->
+        <section class="panel" id="panel-directory">
+          <section class="card" id="myLocationCard" hidden>
+            <div class="section-head">
+              <h2>My location</h2>
+              <button class="ghost small" id="locationRefresh" type="button">Reload</button>
+            </div>
+            <p class="hint">
+              What students see on the Faculty Finder. Type a room or block (“B-204”,
+              “Block-11, M308”). With the switch off — or the field empty — no location is
+              shown to students at all.
+            </p>
+            <div class="row">
+              <div class="field">
+                <label for="locationInput">Room or block</label>
+                <input id="locationInput" type="text" maxlength="60" placeholder="e.g. B-204" />
+              </div>
+              <div class="field">
+                <label>Visibility</label>
+                <label class="switch-row" for="locationShow">
+                  <input id="locationShow" type="checkbox" checked />
+                  <span>Show my location to students</span>
+                </label>
+              </div>
+            </div>
+            <button id="locationSave" class="small" type="button">Save location</button>
+            <div id="locationMessage" class="message" role="status" aria-live="polite"></div>
+          </section>
+
+          <div class="grid-2">
+            <section class="card">
+              <div class="section-head">
+                <h2>Faculty finder</h2>
+                <button class="ghost small" id="facultyRefresh" type="button">Search</button>
+              </div>
+              <div class="field">
+                <label for="facultyQuery">Search by code, name, department or subject</label>
+                <input id="facultyQuery" type="search" placeholder="e.g. SMG or Physics" />
+              </div>
+              <p class="hint" id="facultyCount">Not loaded</p>
+              <div id="facultyList">
+                <p class="state">Open this tab to load the faculty directory.</p>
+              </div>
+              <div id="facultyMessage" class="message" role="status" aria-live="polite"></div>
+            </section>
+
+            <section class="card">
+              <div class="section-head">
+                <h2>Rooms &amp; labs</h2>
+                <button class="ghost small" id="labsRefresh" type="button">Search</button>
+              </div>
+              <div class="field">
+                <label for="labsQuery">Search by room, block or subject</label>
+                <input id="labsQuery" type="search" placeholder="e.g. M308" />
+              </div>
+              <p class="hint" id="labsCount">Not loaded</p>
+              <div id="labsList">
+                <p class="state">Open this tab to load the room directory.</p>
+              </div>
+              <div id="labsMessage" class="message" role="status" aria-live="polite"></div>
+              <p class="hint" style="margin: 14px 0 0;">
+                The interactive floor map stays in the mobile app; this is the same room
+                directory the map is drawn from.
+              </p>
+            </section>
+          </div>
+        </section>
+
+        <!-- -------------------------------------------------- notifications -->
+        <section class="panel" id="panel-notifications">
+          <section class="card">
+            <div class="section-head">
+              <h2>Your notifications</h2>
+              <div style="display: flex; gap: 8px;">
+                <button class="ghost small" id="notificationsMarkAll" type="button">Mark all read</button>
+                <button class="ghost small" id="notificationsRefresh" type="button">Refresh</button>
+              </div>
+            </div>
+            <p class="hint">
+              New items arrive on their own: the badge is polled in the background and the
+              assignments and announcements tabs refresh when something new lands.
+            </p>
+            <div id="notificationsList">
+              <p class="state">Open this tab to load notifications.</p>
+            </div>
+            <div id="notificationsMessage" class="message" role="status" aria-live="polite"></div>
+          </section>
+        </section>
+
         <section class="panel" id="panel-profile">
           <section class="card">
             <div class="section-head">
@@ -2131,6 +2470,22 @@
     "s-attendance": {
       title: "Attendance",
       sub: "Your own attendance, by subject."
+    },
+    "s-timetable": {
+      title: "Timetable",
+      sub: "Your full week, with any claimed or taken period already applied."
+    },
+    periods: {
+      title: "Periods",
+      sub: "Claim a free period or take over a printed one."
+    },
+    directory: {
+      title: "Directory",
+      sub: "Faculty locations, rooms and laboratories."
+    },
+    notifications: {
+      title: "Notifications",
+      sub: "Everything the college has sent your account."
     },
     assignments: {
       title: "Assignments",
@@ -2483,7 +2838,8 @@
     if (isStudent()) {
       return tab === "s-home" || tab === "s-assignments" ||
         tab === "s-announcements" || tab === "s-attendance" ||
-        tab === "profile";
+        tab === "s-timetable" || tab === "directory" ||
+        tab === "notifications" || tab === "profile";
     }
 
     if (tab === "teachers") return isAdmin();
@@ -2491,7 +2847,9 @@
     if (tab === "approvals") return canReview();
     return tab === "t-home" || tab === "assignments" ||
       tab === "announcements" || tab === "attendance" ||
-      tab === "schedule-changes" || tab === "profile";
+      tab === "periods" || tab === "schedule-changes" ||
+      tab === "directory" || tab === "notifications" ||
+      tab === "profile";
   }
 
   function activate(tab) {
@@ -2517,6 +2875,10 @@
     if (tab === "s-assignments") loadStudentAssignments();
     if (tab === "s-announcements") loadStudentAnnouncements();
     if (tab === "s-attendance") loadStudentAttendance();
+    if (tab === "s-timetable") loadStudentTimetable();
+    if (tab === "periods") loadPeriods();
+    if (tab === "directory") loadDirectory();
+    if (tab === "notifications") loadNotifications();
     if (tab === "assignments") loadMine();
     if (tab === "announcements") loadAnnouncements();
     if (tab === "attendance") prepareAttendance();
@@ -2549,6 +2911,11 @@
     navRoster.hidden = student || me.role !== "admin";
     navApprovals.hidden = student || !canReview();
 
+    // The location editor is the teacher's own tool; students only ever read
+    // the resolved location from the faculty directory.
+    var locationCard = document.getElementById("myLocationCard");
+    if (locationCard) locationCard.hidden = student;
+
     if (navApprovals.hidden) {
       pendingBadge.hidden = true;
     }
@@ -2575,6 +2942,9 @@
       activate("t-home");
       if (canReview()) loadPending(); // fills the Approvals badge
     }
+
+    // Seed the bell badge without opening the tab.
+    pollNotifications();
   }
 
   function showLogin() {
@@ -2612,6 +2982,31 @@
     resetScheduleChangesTable("Open this tab to load schedule changes.");
     scCount.textContent = "Not loaded";
     hideMessage(scMessage);
+    // A previous account's timetable, claims and notifications must never be
+    // left on screen for the next one.
+    periodAvailability = null;
+    periodsList.textContent = "";
+    periodsCount.textContent = "Not loaded";
+    hideMessage(periodsMessage);
+    periodClaimsList.textContent = "";
+    hideMessage(periodClaimsMessage);
+    timetableEntries = [];
+    timetableDay = "";
+    timetableDays.textContent = "";
+    timetableList.textContent = "";
+    hideMessage(timetableMessage);
+    facultyList.textContent = "";
+    labsList.textContent = "";
+    facultyCount.textContent = "Not loaded";
+    labsCount.textContent = "Not loaded";
+    hideMessage(facultyMessage);
+    hideMessage(labsMessage);
+    hideMessage(locationMessage);
+    notificationRows = [];
+    unreadNotifications = -1;
+    notificationsList.textContent = "";
+    hideMessage(notificationsMessage);
+    setNotifBadge(0);
     if (rosterFile) rosterFile.value = "";
     hideMessage(rosterMessage);
     hideMessage(rosterUploadMessage);
@@ -3980,7 +4375,10 @@
   // The value stays the 24-hour pair the backend validates; only the label is
   // the 12-hour clock a teacher reads off the printed timetable.
   function clock12h(hhmm) {
-    var parts = String(hhmm || "").split(":");
+    var text = String(hhmm == null ? "" : hhmm).trim();
+    // Some rows arrive already civil ("4:15 PM"); keep them, normalised.
+    if (/[AP]M$/i.test(text)) return text.toUpperCase();
+    var parts = text.split(":");
     if (parts.length !== 2) return hhmm;
     var hour = parseInt(parts[0], 10);
     var minute = parseInt(parts[1], 10);
@@ -3994,6 +4392,17 @@
     var pair = String(period || "").split("-");
     if (pair.length !== 2) return period;
     return clock12h(pair[0]) + " - " + clock12h(pair[1]);
+  }
+
+  // A slot or claim time on the 12-hour clock:
+  // "16:15 - 17:15" -> "4:15 PM – 5:15 PM". A value the API already sent in
+  // civil form passes through unchanged, so this is safe on both shapes.
+  function timeRange12h(value) {
+    var text = String(value == null ? "" : value).trim();
+    if (!text) return "—";
+    var parts = text.split(/\s*[-–]\s*/);
+    if (parts.length !== 2) return clock12h(text);
+    return clock12h(parts[0]) + " – " + clock12h(parts[1]);
   }
 
   var MONTHS_SHORT = [
@@ -4823,6 +5232,29 @@
     }
   }
 
+  // One readable sentence per row, so the table never shows a blank subject or an
+  // unlabelled change. An override replaces the lecture the sheet prints (the
+  // original teacher comes from the timetable); a free-period claim adds a class
+  // to a period nobody was scheduled in. Nothing is invented: a missing subject
+  // says so instead of leaving the cell empty.
+  function scheduleChangeSummary(claim) {
+    var subject = unformatted(claim.subject) || "Unknown Subject";
+    var claimant = unformatted(claim.claimed_by_name) || "Unknown teacher";
+
+    if (claim.is_override === true) {
+      var replaced = unformatted(claim.replaced_teacher_name) || "the original teacher";
+      return "Substitution: " + claimant + " will take " + subject +
+        " instead of " + replaced;
+    }
+
+    return "New class scheduled: " + subject + " by " + claimant;
+  }
+
+  // A trimmed string, or "" for anything the API left null/blank.
+  function unformatted(value) {
+    return (typeof value === "string" ? value.trim() : "");
+  }
+
   function renderScheduleChanges() {
     scBody.textContent = "";
 
@@ -4835,7 +5267,12 @@
     scRows.forEach(function (claim) {
       var tr = document.createElement("tr");
 
-      [claim.claim_date, claim.day, claim.time, claim.division].forEach(function (value) {
+      [
+        dateLabel(claim.claim_date),
+        claim.day,
+        timeRange12h(claim.time),
+        claim.division
+      ].forEach(function (value) {
         var cell = document.createElement("td");
         cell.textContent = value || "—";
         tr.appendChild(cell);
@@ -4844,8 +5281,8 @@
       var batch = document.createElement("td");
       batch.textContent = claim.batch || "Whole division";
 
-      var subject = document.createElement("td");
-      subject.textContent = claim.subject || "—";
+      var change = document.createElement("td");
+      change.textContent = scheduleChangeSummary(claim);
 
       var claimant = document.createElement("td");
       claimant.textContent = claim.claimed_by_name || "Unknown teacher";
@@ -4858,7 +5295,8 @@
         release.textContent = "Release";
         release.setAttribute(
           "aria-label",
-          "Release the " + (claim.time || "") + " claim for Division " + (claim.division || "")
+          "Release the " + timeRange12h(claim.time) + " claim for Division " +
+            (claim.division || "")
         );
         release.addEventListener("click", function () {
           deleteScheduleChange(claim, release);
@@ -4869,18 +5307,22 @@
       }
 
       tr.appendChild(batch);
-      tr.appendChild(subject);
+      tr.appendChild(change);
       tr.appendChild(claimant);
       tr.appendChild(actions);
       scBody.appendChild(tr);
     });
 
     var mine = scRows.filter(function (claim) { return claim.can_delete; }).length;
-    scCount.textContent = scRows.length + " claim(s) · " + mine + " you can release";
+    var substitutions = scRows.filter(function (claim) {
+      return claim.is_override === true;
+    }).length;
+    scCount.textContent = scRows.length + " change(s) · " + substitutions +
+      " substitution(s) · " + mine + " you can release";
   }
 
   async function deleteScheduleChange(claim, button) {
-    var label = (claim.time || "") + " on " + (claim.claim_date || "") +
+    var label = timeRange12h(claim.time) + " on " + dateLabel(claim.claim_date) +
       " for Division " + (claim.division || "");
     if (!window.confirm("Release the " + label + "?")) return;
 
@@ -5590,14 +6032,33 @@
     profileGrid.appendChild(item);
   }
 
-  function formatDate(value) {
+  // The backend stores UTC and serialises it WITHOUT a zone marker
+  // ("2026-11-28T20:42:11"). `new Date(text)` would read that as the browser's
+  // local time, which is why a 2:12 AM IST post was showing as 20:42 the evening
+  // before. The marker is added, then the moment is printed on the college
+  // clock (IST) - never the browser's zone.
+  function utcToIst(value) {
     if (!value) return "—";
-    var parsed = new Date(value);
-    if (isNaN(parsed.getTime())) return String(value);
-    return parsed.toLocaleString(undefined, {
-      year: "numeric", month: "short", day: "numeric",
-      hour: "2-digit", minute: "2-digit"
+    var text = String(value).trim();
+    if (!text) return "—";
+
+    var hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(text);
+    var parsed = new Date(hasZone ? text : text.replace(" ", "T") + "Z");
+    if (isNaN(parsed.getTime())) return text;
+
+    var label = parsed.toLocaleString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric", month: "short", year: "numeric",
+      hour: "numeric", minute: "2-digit", hour12: true
     });
+    // en-IN prints a lowercase meridiem; the rest of the portal uses AM/PM.
+    return label.replace(/\b(am|pm)\b/gi, function (meridiem) {
+      return meridiem.toUpperCase();
+    });
+  }
+
+  function formatDate(value) {
+    return utcToIst(value);
   }
 
   async function refreshProfile() {
@@ -5629,6 +6090,959 @@
   }
 
   refreshProfileBtn.addEventListener("click", refreshProfile);
+
+  // ------------------------------------------- periods: claim / take / release
+  var periodDate = document.getElementById("periodDate");
+  var periodSubject = document.getElementById("periodSubject");
+  var periodsRefresh = document.getElementById("periodsRefresh");
+  var periodsCount = document.getElementById("periodsCount");
+  var periodsMessage = document.getElementById("periodsMessage");
+  var periodsList = document.getElementById("periodsList");
+  var periodClaimsRefresh = document.getElementById("periodClaimsRefresh");
+  var periodClaimsList = document.getElementById("periodClaimsList");
+  var periodClaimsMessage = document.getElementById("periodClaimsMessage");
+  var periodAvailability = null;
+
+  function batchLabel(batch) {
+    return batch ? String(batch) : "Whole division";
+  }
+
+  function slotRange(slot) {
+    return clock12h(slot.start_time) + " – " + clock12h(slot.end_time);
+  }
+
+  function requestedSubject() {
+    var value = (periodSubject.value || "").trim();
+    return value ? value : null;
+  }
+
+  function claimBody(slot) {
+    return {
+      day: slot.day,
+      start_time: slot.start_time,
+      end_time: slot.end_time,
+      division: slot.division || "D",
+      batch: slot.batch || "",
+      claim_date: periodDate.value,
+      subject: requestedSubject()
+    };
+  }
+
+  async function loadPeriods(keepMessage) {
+    if (!token()) return false;
+    if (!periodDate.value) periodDate.value = collegeToday();
+    if (!keepMessage) hideMessage(periodsMessage);
+    periodsRefresh.disabled = true;
+    periodsCount.textContent = "Loading…";
+    periodsList.textContent = "";
+    periodsList.appendChild(stateNode("Loading periods…"));
+    periodClaimsList.textContent = "";
+    periodClaimsList.appendChild(stateNode("Loading your claims…"));
+
+    try {
+      var result = await api(
+        "/teacher/free-periods?date=" + encodeURIComponent(periodDate.value)
+      );
+
+      if (result.response.status === 401) { expired(); return false; }
+
+      if (!result.response.ok) {
+        periodsCount.textContent = "Not loaded";
+        periodsList.textContent = "";
+        periodsList.appendChild(stateNode(
+          errorText(result.body, "Could not load periods (" + result.response.status + ")."),
+          "error"
+        ));
+        periodClaimsList.textContent = "";
+        periodClaimsList.appendChild(stateNode("Not loaded."));
+        return false;
+      }
+
+      periodAvailability = result.body || {};
+      // The server answers with the day it actually used, so the picker never
+      // names a different date from the one the slots belong to.
+      if (periodAvailability.date) periodDate.value = periodAvailability.date;
+      renderPeriods();
+      renderPeriodClaims();
+      return true;
+    } catch (error) {
+      periodsCount.textContent = "Not loaded";
+      periodsList.textContent = "";
+      periodsList.appendChild(stateNode("Could not load periods. Check your connection.", "error"));
+      return false;
+    } finally {
+      periodsRefresh.disabled = false;
+    }
+  }
+
+  function buildSlotRow(slot, claimable) {
+    var row = document.createElement("div");
+    row.className = "slot-row";
+
+    var main = document.createElement("div");
+    main.className = "slot-main";
+
+    var time = document.createElement("strong");
+    time.textContent = slotRange(slot);
+    main.appendChild(time);
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    var parts = [batchLabel(slot.batch)];
+    if (!claimable && slot.reason) parts.push(slot.reason);
+    var text = document.createElement("span");
+    text.textContent = parts.join(" · ");
+    meta.appendChild(text);
+
+    if (slot.is_free_period) {
+      var freeChip = document.createElement("span");
+      freeChip.className = "chip free";
+      freeChip.textContent = "Free period";
+      meta.appendChild(freeChip);
+    }
+    main.appendChild(meta);
+
+    var action = document.createElement("button");
+    action.type = "button";
+    action.className = claimable ? "small" : "ghost small";
+    action.textContent = claimable ? "Claim" : "Take";
+    action.setAttribute(
+      "aria-label",
+      (claimable ? "Claim the " : "Take over the ") + slotRange(slot) +
+        " period for " + batchLabel(slot.batch)
+    );
+    action.addEventListener("click", function () {
+      if (claimable) {
+        claimSlot(slot, action);
+      } else {
+        takeSlot(slot, action);
+      }
+    });
+
+    row.appendChild(main);
+    row.appendChild(action);
+    return row;
+  }
+
+  function renderPeriods() {
+    var availability = periodAvailability || {};
+    var slots = Array.isArray(availability.slots) ? availability.slots : [];
+    var open = slots.filter(function (slot) { return slot.eligible === true; });
+    var busy = slots.filter(function (slot) { return slot.eligible !== true; });
+    var takable = busy.filter(function (slot) { return slot.can_take === true; });
+
+    periodsCount.textContent = (availability.day ? availability.day + " · " : "") +
+      open.length + " claimable · " + takable.length + " you can take";
+
+    periodsList.textContent = "";
+
+    if (availability.can_claim_free_periods === false) {
+      periodsList.appendChild(stateNode(
+        availability.message || "This account cannot claim periods.",
+        "error"
+      ));
+      return;
+    }
+
+    if (open.length === 0) {
+      periodsList.appendChild(stateNode("No period is free to claim on this date."));
+    } else {
+      open.forEach(function (slot) {
+        periodsList.appendChild(buildSlotRow(slot, true));
+      });
+    }
+
+    if (takable.length > 0) {
+      var heading = document.createElement("p");
+      heading.className = "hint";
+      heading.style.margin = "18px 0 10px";
+      heading.textContent = "Already printed — take one over";
+      periodsList.appendChild(heading);
+      takable.forEach(function (slot) {
+        periodsList.appendChild(buildSlotRow(slot, false));
+      });
+    }
+  }
+
+  function renderPeriodClaims() {
+    var claims = (periodAvailability && Array.isArray(periodAvailability.claims))
+      ? periodAvailability.claims
+      : [];
+    periodClaimsList.textContent = "";
+
+    if (claims.length === 0) {
+      periodClaimsList.appendChild(
+        stateNode("You have not claimed any period on this date.")
+      );
+      return;
+    }
+
+    claims.forEach(function (claim) {
+      var row = document.createElement("div");
+      row.className = "slot-row";
+
+      var main = document.createElement("div");
+      main.className = "slot-main";
+      var time = document.createElement("strong");
+      time.textContent = slotRange(claim);
+      var meta = document.createElement("span");
+      meta.textContent = batchLabel(claim.batch) +
+        (claim.subject ? " · " + claim.subject : "");
+      main.appendChild(time);
+      main.appendChild(meta);
+
+      var release = document.createElement("button");
+      release.type = "button";
+      release.className = "ghost small";
+      release.textContent = "Release";
+      release.setAttribute("aria-label", "Release the " + slotRange(claim) + " claim");
+      release.addEventListener("click", function () {
+        releasePeriodClaim(claim, release);
+      });
+
+      row.appendChild(main);
+      row.appendChild(release);
+      periodClaimsList.appendChild(row);
+    });
+  }
+
+  async function claimSlot(slot, button) {
+    button.disabled = true;
+    hideMessage(periodsMessage);
+
+    try {
+      var result = await api("/teacher/free-periods/claim", {
+        method: "POST",
+        json: claimBody(slot)
+      });
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          periodsMessage,
+          errorText(result.body, "Could not claim that period (" + result.response.status + ")."),
+          "error"
+        );
+        button.disabled = false;
+        await loadPeriods(true);
+        return;
+      }
+
+      if (await loadPeriods(true)) {
+        showMessage(
+          periodsMessage,
+          "Claimed " + slotRange(slot) + " (“" + batchLabel(slot.batch) +
+            "”). Students see it now.",
+          "success"
+        );
+      }
+    } catch (error) {
+      showMessage(periodsMessage, "Could not claim that period. Check your connection.", "error");
+      button.disabled = false;
+    }
+  }
+
+  async function takeSlot(slot, button) {
+    var subject = requestedSubject() || slot.subject || "";
+    var prompt = subject
+      ? "Take " + slotRange(slot) + " and replace “" + subject + "” for " +
+        batchLabel(slot.batch) + "?"
+      : "Take " + slotRange(slot) + " for " + batchLabel(slot.batch) + "?";
+    if (!window.confirm(prompt)) return;
+
+    button.disabled = true;
+    hideMessage(periodsMessage);
+
+    try {
+      var result = await api("/teacher/periods/take", {
+        method: "POST",
+        json: claimBody(slot)
+      });
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          periodsMessage,
+          errorText(result.body, "Could not take that period (" + result.response.status + ")."),
+          "error"
+        );
+        button.disabled = false;
+        await loadPeriods(true);
+        return;
+      }
+
+      if (await loadPeriods(true)) {
+        showMessage(
+          periodsMessage,
+          "Took " + slotRange(slot) + " (“" + batchLabel(slot.batch) +
+            "”). The student timetable shows it now.",
+          "success"
+        );
+      }
+    } catch (error) {
+      showMessage(periodsMessage, "Could not take that period. Check your connection.", "error");
+      button.disabled = false;
+    }
+  }
+
+  async function releasePeriodClaim(claim, button) {
+    if (!window.confirm("Release the " + slotRange(claim) + " claim?")) return;
+
+    button.disabled = true;
+    hideMessage(periodClaimsMessage);
+
+    try {
+      var result = await api(
+        "/teacher/free-periods/claims/" + encodeURIComponent(claim.id),
+        { method: "DELETE" }
+      );
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          periodClaimsMessage,
+          errorText(result.body, "Could not release that claim (" + result.response.status + ")."),
+          "error"
+        );
+        button.disabled = false;
+        return;
+      }
+
+      if (await loadPeriods(true)) {
+        showMessage(periodClaimsMessage, "Claim released.", "success");
+      }
+    } catch (error) {
+      showMessage(periodClaimsMessage, "Could not release that claim. Check your connection.", "error");
+      button.disabled = false;
+    }
+  }
+
+  periodsRefresh.addEventListener("click", function () { loadPeriods(); });
+  periodClaimsRefresh.addEventListener("click", function () { loadPeriods(); });
+  periodDate.addEventListener("change", function () { loadPeriods(); });
+
+  // ------------------------------------------------- student weekly timetable
+  var TIMETABLE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var timetableRefresh = document.getElementById("timetableRefresh");
+  var timetableDays = document.getElementById("timetableDays");
+  var timetableList = document.getElementById("timetableList");
+  var timetableMessage = document.getElementById("timetableMessage");
+  var timetableEntries = [];
+  var timetableDay = "";
+
+  function renderTimetableDays() {
+    timetableDays.textContent = "";
+    TIMETABLE_DAYS.forEach(function (day) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "ghost small" + (day === timetableDay ? " active" : "");
+      button.textContent = day.slice(0, 3);
+      button.setAttribute("aria-label", day);
+      button.setAttribute("aria-pressed", day === timetableDay ? "true" : "false");
+      button.addEventListener("click", function () {
+        timetableDay = day;
+        renderTimetableDays();
+        renderTimetable();
+      });
+      timetableDays.appendChild(button);
+    });
+  }
+
+  function renderTimetable() {
+    timetableList.textContent = "";
+    var rows = timetableEntries.filter(function (entry) {
+      return entry.day === timetableDay;
+    });
+    rows.sort(function (a, b) {
+      return String(a.start_time).localeCompare(String(b.start_time));
+    });
+
+    if (rows.length === 0) {
+      timetableList.appendChild(stateNode("No classes on " + timetableDay + "."));
+      return;
+    }
+
+    rows.forEach(function (entry) {
+      var row = document.createElement("div");
+      row.className = "slot-row";
+
+      var main = document.createElement("div");
+      main.className = "slot-main";
+
+      var subject = document.createElement("strong");
+      subject.textContent = entry.subject || "Class";
+      main.appendChild(subject);
+
+      var line = document.createElement("span");
+      var parts = [slotRange(entry)];
+      if (entry.faculty) parts.push(entry.faculty);
+      if (entry.room) parts.push("Room " + entry.room);
+      if (entry.batch) parts.push(entry.batch);
+      line.textContent = parts.join(" · ");
+      main.appendChild(line);
+
+      var meta = document.createElement("div");
+      meta.className = "meta";
+      var chip = document.createElement("span");
+      if (entry.is_claimed === true) {
+        chip.className = "chip claimed";
+        chip.textContent = entry.claimed_by
+          ? "CLAIMED · " + entry.claimed_by
+          : "CLAIMED";
+      } else if (entry.entry_type === "break") {
+        chip.className = "chip quiet";
+        chip.textContent = "Break";
+      } else {
+        chip.className = "chip quiet";
+        chip.textContent = entry.entry_type === "practical" ? "Practical" : "Lecture";
+      }
+      meta.appendChild(chip);
+      main.appendChild(meta);
+
+      row.appendChild(main);
+      timetableList.appendChild(row);
+    });
+  }
+
+  async function loadStudentTimetable() {
+    if (!token()) return;
+    hideMessage(timetableMessage);
+    timetableRefresh.disabled = true;
+    timetableList.textContent = "";
+    timetableList.appendChild(stateNode("Loading your timetable…"));
+
+    try {
+      var result = await api("/timetable");
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        timetableList.textContent = "";
+        timetableList.appendChild(stateNode(
+          errorText(result.body, "Could not load your timetable (" + result.response.status + ")."),
+          "error"
+        ));
+        return;
+      }
+
+      timetableEntries = Array.isArray(result.body) ? result.body : [];
+      if (!timetableDay) {
+        timetableDay = collegeDayName();
+        if (TIMETABLE_DAYS.indexOf(timetableDay) === -1) timetableDay = "Monday";
+      }
+      renderTimetableDays();
+      renderTimetable();
+    } catch (error) {
+      timetableList.textContent = "";
+      timetableList.appendChild(
+        stateNode("Could not load your timetable. Check your connection.", "error")
+      );
+    } finally {
+      timetableRefresh.disabled = false;
+    }
+  }
+
+  timetableRefresh.addEventListener("click", loadStudentTimetable);
+
+  // --------------------------------------- faculty, rooms and my location
+  var facultyQuery = document.getElementById("facultyQuery");
+  var facultyRefresh = document.getElementById("facultyRefresh");
+  var facultyCount = document.getElementById("facultyCount");
+  var facultyList = document.getElementById("facultyList");
+  var facultyMessage = document.getElementById("facultyMessage");
+  var labsQuery = document.getElementById("labsQuery");
+  var labsRefresh = document.getElementById("labsRefresh");
+  var labsCount = document.getElementById("labsCount");
+  var labsList = document.getElementById("labsList");
+  var labsMessage = document.getElementById("labsMessage");
+  var locationInput = document.getElementById("locationInput");
+  var locationShow = document.getElementById("locationShow");
+  var locationSave = document.getElementById("locationSave");
+  var locationRefresh = document.getElementById("locationRefresh");
+  var locationMessage = document.getElementById("locationMessage");
+
+  function searchSuffix(input) {
+    var value = (input.value || "").trim();
+    return value ? "?q=" + encodeURIComponent(value) : "";
+  }
+
+  function addChip(parent, text, className) {
+    var chip = document.createElement("span");
+    chip.className = className || "chip";
+    chip.textContent = text;
+    parent.appendChild(chip);
+  }
+
+  function buildFacultyItem(record) {
+    var item = document.createElement("div");
+    item.className = "dir-item";
+
+    var heading = document.createElement("h3");
+    heading.textContent = record.short_code || record.display_name || "Faculty";
+    item.appendChild(heading);
+
+    if (record.role_note) {
+      var role = document.createElement("p");
+      role.textContent = record.role_note;
+      item.appendChild(role);
+    }
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    if (record.location) {
+      addChip(meta, "Location · " + record.location);
+    } else {
+      addChip(meta, "Location hidden", "chip quiet");
+    }
+    var subjects = Array.isArray(record.subjects) ? record.subjects : [];
+    subjects.slice(0, 3).forEach(function (subject) {
+      addChip(meta, subject.short_name || subject.name || "Subject");
+    });
+    item.appendChild(meta);
+
+    if (record.office) {
+      var office = document.createElement("p");
+      office.textContent = "Office · " + record.office;
+      item.appendChild(office);
+    }
+
+    return item;
+  }
+
+  async function loadFaculty() {
+    hideMessage(facultyMessage);
+    facultyRefresh.disabled = true;
+    facultyCount.textContent = "Loading…";
+    facultyList.textContent = "";
+    facultyList.appendChild(stateNode("Loading the faculty directory…"));
+
+    try {
+      var result = await api("/faculty" + searchSuffix(facultyQuery));
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        facultyCount.textContent = "Not loaded";
+        facultyList.textContent = "";
+        facultyList.appendChild(stateNode(
+          errorText(result.body, "Could not load the faculty directory (" + result.response.status + ")."),
+          "error"
+        ));
+        return;
+      }
+
+      var rows = Array.isArray(result.body) ? result.body : [];
+      facultyCount.textContent = rows.length + " record(s)";
+      facultyList.textContent = "";
+
+      if (rows.length === 0) {
+        var needle = (facultyQuery.value || "").trim();
+        facultyList.appendChild(stateNode(
+          needle
+            ? "No faculty member matches “" + needle + "”."
+            : "No faculty records are recorded yet."
+        ));
+        return;
+      }
+
+      rows.forEach(function (record) {
+        facultyList.appendChild(buildFacultyItem(record));
+      });
+    } catch (error) {
+      facultyCount.textContent = "Not loaded";
+      facultyList.textContent = "";
+      facultyList.appendChild(
+        stateNode("Could not load the faculty directory. Check your connection.", "error")
+      );
+    } finally {
+      facultyRefresh.disabled = false;
+    }
+  }
+
+  function buildLabItem(room) {
+    var item = document.createElement("div");
+    item.className = "dir-item";
+
+    var heading = document.createElement("h3");
+    heading.textContent = room.name || room.code || "Room";
+    item.appendChild(heading);
+
+    var meta = document.createElement("div");
+    meta.className = "meta";
+    if (room.code) addChip(meta, room.code);
+    if (room.room && room.room !== room.code) addChip(meta, "Room " + room.room);
+    if (room.building) addChip(meta, room.building, "chip quiet");
+    if (room.floor) addChip(meta, "Floor " + room.floor, "chip quiet");
+    addChip(meta, room.kind === "laboratory" ? "Laboratory" : "Classroom", "chip quiet");
+    item.appendChild(meta);
+
+    if (room.subject) {
+      var subject = document.createElement("p");
+      subject.textContent = room.subject;
+      item.appendChild(subject);
+    }
+
+    return item;
+  }
+
+  async function loadLabs() {
+    hideMessage(labsMessage);
+    labsRefresh.disabled = true;
+    labsCount.textContent = "Loading…";
+    labsList.textContent = "";
+    labsList.appendChild(stateNode("Loading the room directory…"));
+
+    try {
+      var result = await api("/labs" + searchSuffix(labsQuery));
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        labsCount.textContent = "Not loaded";
+        labsList.textContent = "";
+        labsList.appendChild(stateNode(
+          errorText(result.body, "Could not load the room directory (" + result.response.status + ")."),
+          "error"
+        ));
+        return;
+      }
+
+      var rows = Array.isArray(result.body) ? result.body : [];
+      labsCount.textContent = rows.length + " room(s)";
+      labsList.textContent = "";
+
+      if (rows.length === 0) {
+        var needle = (labsQuery.value || "").trim();
+        labsList.appendChild(stateNode(
+          needle
+            ? "No room matches “" + needle + "”."
+            : "No rooms or laboratories are recorded yet."
+        ));
+        return;
+      }
+
+      rows.forEach(function (room) {
+        labsList.appendChild(buildLabItem(room));
+      });
+    } catch (error) {
+      labsCount.textContent = "Not loaded";
+      labsList.textContent = "";
+      labsList.appendChild(
+        stateNode("Could not load the room directory. Check your connection.", "error")
+      );
+    } finally {
+      labsRefresh.disabled = false;
+    }
+  }
+
+  async function loadMyLocation() {
+    if (isStudent()) return;
+    hideMessage(locationMessage);
+    locationSave.disabled = false;
+
+    try {
+      var result = await api("/teacher/location");
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(locationMessage, errorText(result.body, "Could not load your location."), "error");
+        return;
+      }
+
+      var body = result.body || {};
+      locationInput.value = body.location || "";
+      locationShow.checked = body.show_location !== false;
+      showMessage(
+        locationMessage,
+        body.visible_location
+          ? "Students currently see: " + body.visible_location
+          : "Students currently see no location for you.",
+        "info"
+      );
+    } catch (error) {
+      showMessage(locationMessage, "Could not load your location. Check your connection.", "error");
+    }
+  }
+
+  async function saveMyLocation() {
+    locationSave.disabled = true;
+    hideMessage(locationMessage);
+
+    try {
+      var result = await api("/teacher/location", {
+        method: "PUT",
+        json: {
+          location: (locationInput.value || "").trim(),
+          show_location: locationShow.checked
+        }
+      });
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          locationMessage,
+          errorText(result.body, "Could not save your location (" + result.response.status + ")."),
+          "error"
+        );
+        return;
+      }
+
+      var body = result.body || {};
+      locationInput.value = body.location || "";
+      locationShow.checked = body.show_location !== false;
+      showMessage(
+        locationMessage,
+        body.visible_location
+          ? "Saved. Students now see: " + body.visible_location
+          : "Saved. Students see no location for you.",
+        "success"
+      );
+      // The same directory may be open in this tab: refresh what students read.
+      if (activeTab === "directory") loadFaculty();
+    } catch (error) {
+      showMessage(locationMessage, "Could not save your location. Check your connection.", "error");
+    } finally {
+      locationSave.disabled = false;
+    }
+  }
+
+  function loadDirectory() {
+    loadFaculty();
+    loadLabs();
+    if (!isStudent()) loadMyLocation();
+  }
+
+  facultyRefresh.addEventListener("click", loadFaculty);
+  facultyQuery.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") { event.preventDefault(); loadFaculty(); }
+  });
+  labsRefresh.addEventListener("click", loadLabs);
+  labsQuery.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") { event.preventDefault(); loadLabs(); }
+  });
+  locationRefresh.addEventListener("click", loadMyLocation);
+  locationSave.addEventListener("click", saveMyLocation);
+
+  // --------------------------------- notifications (badge + live refresh)
+  var notificationsRefresh = document.getElementById("notificationsRefresh");
+  var notificationsMarkAll = document.getElementById("notificationsMarkAll");
+  var notificationsList = document.getElementById("notificationsList");
+  var notificationsMessage = document.getElementById("notificationsMessage");
+  var notifBadge = document.getElementById("notifBadge");
+  var notificationRows = [];
+  var unreadNotifications = -1;
+
+  function notificationsPath() {
+    return isStudent() ? "/notifications" : "/teacher/notifications";
+  }
+
+  function readNotifications(body) {
+    if (Array.isArray(body)) return { rows: body, unread: null };
+    if (body && Array.isArray(body.notifications)) {
+      return { rows: body.notifications, unread: body.unread_count };
+    }
+    return { rows: [], unread: null };
+  }
+
+  function countUnread(rows, explicit) {
+    if (typeof explicit === "number") return explicit;
+    var total = 0;
+    rows.forEach(function (row) { if (row.is_read !== true) total += 1; });
+    return total;
+  }
+
+  function setNotifBadge(count) {
+    if (!notifBadge) return;
+    notifBadge.textContent = String(count);
+    notifBadge.hidden = !count;
+  }
+
+  function renderNotifications() {
+    notificationsList.textContent = "";
+
+    if (notificationRows.length === 0) {
+      notificationsList.appendChild(stateNode("No notifications yet."));
+      return;
+    }
+
+    notificationRows.forEach(function (notification) {
+      var row = document.createElement("div");
+      row.className = "notif-row" + (notification.is_read === true ? "" : " unread");
+
+      var title = document.createElement("strong");
+      title.textContent = notification.title || "Notification";
+      row.appendChild(title);
+
+      if (notification.message) {
+        var body = document.createElement("p");
+        body.textContent = notification.message;
+        row.appendChild(body);
+      }
+
+      var meta = document.createElement("p");
+      meta.textContent = formatDate(notification.created_at);
+      row.appendChild(meta);
+
+      if (notification.is_read !== true) {
+        var read = document.createElement("button");
+        read.type = "button";
+        read.className = "ghost small";
+        read.style.marginTop = "8px";
+        read.textContent = "Mark read";
+        read.setAttribute("aria-label", "Mark “" + (notification.title || "notification") + "” as read");
+        read.addEventListener("click", function () {
+          markNotificationRead(notification, read);
+        });
+        row.appendChild(read);
+      }
+
+      notificationsList.appendChild(row);
+    });
+  }
+
+  async function loadNotifications() {
+    if (!token()) return;
+    hideMessage(notificationsMessage);
+    notificationsRefresh.disabled = true;
+    notificationsList.textContent = "";
+    notificationsList.appendChild(stateNode("Loading notifications…"));
+
+    try {
+      var result = await api(notificationsPath());
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        notificationsList.textContent = "";
+        notificationsList.appendChild(stateNode(
+          errorText(result.body, "Could not load notifications (" + result.response.status + ")."),
+          "error"
+        ));
+        return;
+      }
+
+      var parsed = readNotifications(result.body);
+      notificationRows = parsed.rows;
+      unreadNotifications = countUnread(parsed.rows, parsed.unread);
+      setNotifBadge(unreadNotifications);
+      renderNotifications();
+    } catch (error) {
+      notificationsList.textContent = "";
+      notificationsList.appendChild(
+        stateNode("Could not load notifications. Check your connection.", "error")
+      );
+    } finally {
+      notificationsRefresh.disabled = false;
+    }
+  }
+
+  async function markNotificationRead(notification, button) {
+    button.disabled = true;
+    hideMessage(notificationsMessage);
+
+    try {
+      var result = await api(
+        notificationsPath() + "/" + encodeURIComponent(notification.id) + "/read",
+        { method: "PUT" }
+      );
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          notificationsMessage,
+          errorText(result.body, "Could not mark that notification read."),
+          "error"
+        );
+        button.disabled = false;
+        return;
+      }
+
+      await loadNotifications();
+    } catch (error) {
+      showMessage(notificationsMessage, "Could not mark it read. Check your connection.", "error");
+      button.disabled = false;
+    }
+  }
+
+  async function markAllNotificationsRead() {
+    notificationsMarkAll.disabled = true;
+    hideMessage(notificationsMessage);
+
+    try {
+      var result = await api(notificationsPath() + "/read-all", { method: "PUT" });
+
+      if (result.response.status === 401) { expired(); return; }
+
+      if (!result.response.ok) {
+        showMessage(
+          notificationsMessage,
+          errorText(result.body, "Could not mark notifications read."),
+          "error"
+        );
+        return;
+      }
+
+      await loadNotifications();
+      showMessage(notificationsMessage, "All notifications marked read.", "success");
+    } catch (error) {
+      showMessage(notificationsMessage, "Could not mark them read. Check your connection.", "error");
+    } finally {
+      notificationsMarkAll.disabled = false;
+    }
+  }
+
+  /// Reloads whatever data tab is on screen. Used when the bell feed grows so a
+  /// new assignment or notice appears without the reader pressing Refresh.
+  function refreshActiveTab() {
+    if (activeTab === "s-assignments") loadStudentAssignments();
+    else if (activeTab === "assignments") loadMine();
+    else if (activeTab === "s-announcements") loadStudentAnnouncements();
+    else if (activeTab === "announcements") loadAnnouncements();
+    else if (activeTab === "periods") loadPeriods();
+    else if (activeTab === "s-timetable") loadStudentTimetable();
+  }
+
+  /// Polls the bell feed: keeps the badge honest and refreshes the open tab when
+  /// something new arrived. It never invents a count when the server is silent.
+  async function pollNotifications() {
+    if (!state.me || !token() || document.visibilityState === "hidden") return;
+
+    try {
+      var result = await api(notificationsPath());
+
+      if (result.response.status === 401) { expired(); return; }
+      if (!result.response.ok) return;
+
+      var parsed = readNotifications(result.body);
+      notificationRows = parsed.rows;
+      var unread = countUnread(parsed.rows, parsed.unread);
+      var grew = unreadNotifications >= 0 && unread > unreadNotifications;
+      unreadNotifications = unread;
+      setNotifBadge(unread);
+
+      if (activeTab === "notifications") {
+        renderNotifications();
+      } else if (grew) {
+        refreshActiveTab();
+      }
+    } catch (error) {
+      // Offline: the badge keeps its last known value.
+    }
+  }
+
+  notificationsRefresh.addEventListener("click", loadNotifications);
+  notificationsMarkAll.addEventListener("click", markAllNotificationsRead);
+
+  setInterval(pollNotifications, 20000);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") pollNotifications();
+  });
 
   // ------------------------------------------------------- restore session
   (async function restore() {

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import 'config/environment.dart';
+import 'services/feed_events.dart';
 import 'services/teacher_auth_service.dart';
 import 'teacher_models.dart';
 import 'utils/glass_container.dart';
@@ -306,6 +307,10 @@ class _TeacherAssignmentsViewState extends State<TeacherAssignmentsView> {
           'Assignment uploaded successfully',
           color: GlassColors.success,
         );
+        // The assignment exists now: tell the in-app feed (bell badge and any
+        // mounted Assignments list) so it re-reads instead of waiting for the
+        // next push or poll.
+        FeedEvents.notifyChanged();
         await _fetchMine(isRefresh: true);
       } else if (response.statusCode == 401) {
         await _sessionLost();

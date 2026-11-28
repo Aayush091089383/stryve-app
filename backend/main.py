@@ -72,6 +72,9 @@ from schemas import (
     TeacherOut,
     TeacherAdminOut,
     TeacherStatusUpdate,
+    TeacherLocationUpdate,
+    TeacherLocationOut,
+    TakePeriodRequest,
     StudentOut,
     PendingStudentOut,
     ApproveRequest,
@@ -583,8 +586,12 @@ def get_my_timetable(
     Returns every timetable entry for the logged-in student's division,
     including both entries common to the whole division (batch is null)
     and entries specific to their own batch.
+
+    Today's claimed/taken periods are already applied: the claimed subject,
+    teacher and (when published) room replace the printed class, so a teacher's
+    change shows up on the next load.
     """
-    return _student_timetable_entries(db, student)
+    return _student_timetable_with_claims(db, student)
 
 
 # The same brake for the student app: POST /login accepts a password from
@@ -1569,8 +1576,12 @@ def get_my_timetable(
     Returns every timetable entry for the logged-in student's division,
     including both entries common to the whole division (batch is null)
     and entries specific to their own batch.
+
+    Today's claimed/taken periods are already applied: the claimed subject,
+    teacher and (when published) room replace the printed class, so a teacher's
+    change shows up on the next load.
     """
-    return _student_timetable_entries(db, student)
+    return _student_timetable_with_claims(db, student)
 
 
 @app.get("/me", response_model=StudentOut)
@@ -1941,6 +1952,26 @@ def _schedule_student_push(
     tokens = _push_tokens_for_students(db, student_ids)
     if tokens:
         background.add_task(_deliver_push, tokens, title, message, data)
+
+
+def _schedule_teacher_push(
+    background: BackgroundTasks,
+    db: Session,
+    teacher_ids: list[int],
+    title: str,
+    message: str,
+    data: dict,
+) -> None:
+    """Queue one push to the staff devices of ``teacher_ids`` (no-op without).
+
+    Separate from the student helper on purpose: a teacher's phone must never be
+    on a class's student delivery list (see ``TeacherFcmToken``).
+    """
+    tokens = _push_tokens_for_teachers(db, teacher_ids)
+    if tokens:
+        background.add_task(
+            _deliver_push, tokens, title, message, data, teacher_tokens=True
+        )
 
 
 @app.post("/teacher/notifications/device-token", response_model=DeviceTokenOut)
@@ -2622,9 +2653,190 @@ def _is_free_period_entry(entry: models.TimetableEntry) -> bool:
     )
 
 
+def _visible_teacher_location(teacher: "models.Teacher | None") -> str | None:
+    """The room/block a teacher publishes, or None when they hide it.
+
+    One rule for both student surfaces (`/faculty`) and the timetable overlay,
+    so switching "Show location to students" off hides it everywhere at once.
+    """
+    if teacher is None:
+        return None
+    if not bool(getattr(teacher, "show_location", True)):
+        return None
+    value = (getattr(teacher, "manual_location", None) or "").strip()
+    return value or None
+
+
+def _todays_claims_for_student(
+    db: Session, student: models.Student
+) -> list[models.FreePeriodClaim]:
+    """Today's claims that change this student's own class group's timetable.
+
+    Scoped by the session's division and stored batch, never by a parameter: a
+    whole-division claim counts, another batch's practical never does.
+    """
+    batch = _normalise_batch(student.batch)
+
+    batch_filters = [
+        models.FreePeriodClaim.batch == "",
+        models.FreePeriodClaim.batch.is_(None),
+    ]
+    for value in {batch, (student.batch or "").strip()} - {""}:
+        batch_filters.append(models.FreePeriodClaim.batch == value)
+
+    return (
+        db.query(models.FreePeriodClaim)
+        .options(joinedload(models.FreePeriodClaim.teacher))
+        .filter(
+            models.FreePeriodClaim.claim_date == _college_today().isoformat(),
+            models.FreePeriodClaim.division == (student.division or "").strip(),
+            or_(*batch_filters),
+        )
+        .order_by(models.FreePeriodClaim.start_time)
+        .all()
+    )
+
+
+def _student_timetable_with_claims(db: Session, student: models.Student):
+    """The student's timetable with today's claimed/taken periods applied.
+
+    A claim REPLACES the row printed for that slot - subject, faculty and, when
+    the teacher publishes one, their current room - and a window the sheet
+    leaves free ("RELM") gains a row instead, so a teacher's claim or takeover
+    is on the student timetable as soon as it is saved. Only today's claims are
+    applied: the grid is weekly, a claim is for one date, and past claims are
+    history rather than a schedule change.
+    """
+    entries = _student_timetable_entries(db, student)
+    claims = _todays_claims_for_student(db, student)
+
+    result = [TimetableEntryOut.model_validate(entry) for entry in entries]
+    if not claims:
+        return result
+
+    by_slot = {
+        (
+            entry.day,
+            entry.start_time,
+            entry.end_time,
+            _normalise_batch(entry.batch),
+        ): index
+        for index, entry in enumerate(result)
+    }
+
+    for claim in claims:
+        slot_batch = _normalise_batch(claim.batch)
+        teacher = claim.teacher
+        code = (teacher.short_code or "").strip().upper() if teacher else ""
+        holder = code or ((teacher.name or "").strip() if teacher else "") or None
+        subject = (claim.subject or "").strip()
+        room = _visible_teacher_location(teacher)
+
+        index = by_slot.get((claim.day, claim.start_time, claim.end_time, slot_batch))
+
+        if index is None:
+            # Nothing was printed for this window (a free period, or a slot the
+            # student's batch has no class in): the claim is what to attend.
+            result.append(
+                TimetableEntryOut(
+                    id=0,
+                    day=claim.day,
+                    start_time=claim.start_time,
+                    end_time=claim.end_time,
+                    subject=subject or "Class",
+                    faculty=holder,
+                    room=room,
+                    batch=slot_batch or None,
+                    is_break=False,
+                    entry_type="lecture" if not slot_batch else "practical",
+                    is_claimed=True,
+                    claim_id=claim.id,
+                    claimed_by=holder,
+                    claim_date=claim.claim_date,
+                )
+            )
+            continue
+
+        printed = result[index]
+        result[index] = printed.model_copy(
+            update={
+                "subject": subject or printed.subject,
+                "faculty": holder or printed.faculty,
+                # A hidden location leaves the printed room alone; it never
+                # becomes a way to read where the teacher is.
+                "room": room or printed.room,
+                "is_claimed": True,
+                "claim_id": claim.id,
+                "claimed_by": holder,
+                "claim_date": claim.claim_date,
+            }
+        )
+
+    result.sort(key=lambda item: (item.day, item.start_time))
+    return result
+
+
 def _faculty_tokens(faculty: str | None) -> set[str]:
     """Split a timetable faculty cell ("RVS (CCI)", "SMG / TUT") into codes."""
     return set(re.findall(r"[A-Z0-9]+", (faculty or "").upper()))
+
+
+def _faculty_teacher_map(db: Session) -> dict[str, models.Teacher]:
+    """Active teacher accounts keyed by the faculty code the sheet prints.
+
+    Only accounts an admin has linked to a code appear here; an unlinked account
+    has no timetable identity and is never guessed from its name.
+    """
+    rows = (
+        db.query(models.Teacher)
+        .filter(models.Teacher.is_active == True)  # noqa: E712
+        .all()
+    )
+    mapping: dict[str, models.Teacher] = {}
+    for row in rows:
+        code = (row.short_code or "").strip().upper()
+        if code:
+            mapping[code] = row
+    return mapping
+
+
+def _printed_teachers_for(
+    entries: Iterable[models.TimetableEntry],
+    by_code: dict[str, models.Teacher],
+) -> tuple[str | None, str | None]:
+    """Who the sheet prints for the given entries: (names, printed codes).
+
+    A faculty cell can carry several codes ("RVS (CCI)") and one slot can hold a
+    different practical per batch, so every distinct teacher the entries name is
+    reported, in printed order. The first token that has an account linked to it
+    names the teacher; a code with no account behind it is reported as it is,
+    because the sheet - not the account list - is the source of truth. Nothing
+    is invented when the cell is empty.
+    """
+    names: list[str] = []
+    codes: list[str] = []
+
+    for entry in sorted(entries, key=lambda item: (item.start_time, item.id or 0)):
+        tokens = re.findall(r"[A-Z0-9]+", (entry.faculty or "").upper())
+        if not tokens:
+            continue
+
+        label: str | None = None
+        code: str | None = None
+        for token in tokens:
+            account = by_code.get(token)
+            if account is not None:
+                label = (account.name or "").strip() or token
+                code = token
+                break
+        if code is None:
+            label, code = tokens[0], tokens[0]
+
+        if code not in codes:
+            codes.append(code)
+            names.append(label or code)
+
+    return (" / ".join(names) or None, " / ".join(codes) or None)
 
 
 def _slot_pair(start_time: str, end_time: str) -> tuple[str, str] | None:
@@ -4739,6 +4951,11 @@ def _free_period_availability(
         .count()
     )
 
+    # One lookup for the whole day: the code printed on the grid -> the account
+    # that carries it. Used to name the teacher a period currently belongs to,
+    # which is what an OVERRIDE is about to replace.
+    by_code = _faculty_teacher_map(db)
+
     claims = (
         db.query(models.FreePeriodClaim)
         .filter(models.FreePeriodClaim.claim_date == claim_date)
@@ -4886,6 +5103,9 @@ def _free_period_availability(
         for batch, _label in groups:
             if teaching:
                 what = teaching[0]
+                teaches_name, teaches_code = _printed_teachers_for(
+                    teaching, by_code
+                )
                 slots.append(
                     FreePeriodSlotOut(
                         day=day,
@@ -4894,6 +5114,8 @@ def _free_period_availability(
                         division=official_data.DIVISION,
                         batch=batch,
                         subject=what.subject,
+                        teacher_name=teaches_name,
+                        teacher_code=teaches_code,
                         eligible=False,
                         reason=(
                             f"You teach {what.subject} "
@@ -4935,6 +5157,7 @@ def _free_period_availability(
 
             if busy:
                 subject = busy[0].subject
+                busy_name, busy_code = _printed_teachers_for(busy, by_code)
                 detail = ", ".join(
                     sorted(
                         {
@@ -4944,6 +5167,17 @@ def _free_period_availability(
                         }
                     )
                 )
+                # The slot is printable, so it cannot be CLAIMED - but a
+                # teacher may still TAKE it, replacing this class for the
+                # class group. Somebody else's claim is never up for grabs.
+                claim_here = next(
+                    (
+                        claim
+                        for claim in claims
+                        if claim.batch == batch and claim.start_time == start_time
+                    ),
+                    None,
+                )
                 slots.append(
                     FreePeriodSlotOut(
                         day=day,
@@ -4952,9 +5186,12 @@ def _free_period_availability(
                         division=official_data.DIVISION,
                         batch=batch,
                         subject=subject,
+                        teacher_name=busy_name,
+                        teacher_code=busy_code,
                         eligible=False,
                         reason=f"Class scheduled: {detail}",
                         is_free_period=official_free_period,
+                        can_take=bool(can_claim and claim_here is None),
                     )
                 )
                 continue
@@ -5129,6 +5366,27 @@ def claim_free_period(
         None,
     )
 
+    # A printed class is not a free period, but it can still be TAKEN OVER: the
+    # period keeps its place on the grid and the printed lecture is replaced.
+    # This is the OVERRIDE action, and it runs exactly the same code as the
+    # dedicated /teacher/periods/take route - one implementation, so the two
+    # entry points can never disagree about validation or notifications.
+    if slot is not None and slot.can_take and not slot.eligible:
+        return _take_over_period(
+            TakePeriodRequest(
+                day=payload.day,
+                start_time=payload.start_time,
+                end_time=payload.end_time,
+                division=payload.division,
+                batch=payload.batch,
+                claim_date=payload.claim_date,
+                subject=payload.subject,
+            ),
+            background,
+            teacher,
+            db,
+        )
+
     if slot is None or not slot.eligible:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -5193,6 +5451,253 @@ def claim_free_period(
         notice_message,
         {"type": "free_period", "claim_id": row.id},
     )
+
+    return row
+
+
+@app.post(
+    "/teacher/periods/take",
+    response_model=FreePeriodClaimOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def take_period(
+    payload: TakePeriodRequest,
+    background: BackgroundTasks,
+    teacher: models.Teacher = Depends(require_teacher_or_admin),
+    db: Session = Depends(get_db),
+):
+    """Take a period over, replacing the printed class (the OVERRIDE action)."""
+    return _take_over_period(payload, background, teacher, db)
+
+
+def _take_over_period(
+    payload: TakePeriodRequest,
+    background: BackgroundTasks,
+    teacher: models.Teacher,
+    db: Session,
+):
+    """Take a period with this teacher's subject, replacing the printed class.
+
+    A claim only works on a free slot; this is the override. The slot keeps its
+    place on the official grid and the student timetable shows the taking
+    teacher's subject, code and (when published) room in it instead.
+
+    Everything is re-validated here: the slot must exist on the official grid,
+    the date cannot be in the past, a break can never be taken, a period this
+    teacher already teaches is refused, and a class group another teacher has
+    already claimed stays theirs.
+    """
+    day_date = _parse_date(payload.claim_date)
+    day = _day_name(day_date)
+
+    if payload.day.strip() and payload.day.strip() != day:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{payload.claim_date} is a {day}, not a {payload.day}",
+        )
+
+    college_today = _college_today()
+    if day_date < college_today:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"{payload.claim_date} is in the past. A period can only be "
+                f"taken for today or a later date (today is "
+                f"{college_today.isoformat()} on the college clock, "
+                f"{COLLEGE_TIMEZONE_LABEL})."
+            ),
+        )
+
+    if _slot_pair(payload.start_time, payload.end_time) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "That period is not part of the official timetable "
+                f"({payload.start_time}-{payload.end_time})"
+            ),
+        )
+
+    division = (payload.division or "").strip().upper() or official_data.DIVISION
+    if division != official_data.DIVISION:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Only Division {official_data.DIVISION} is on the official "
+                "timetable in this build."
+            ),
+        )
+
+    batch = _normalise_batch(payload.batch)
+
+    # A free period belongs to the whole division, exactly as in a claim.
+    if batch and official_data.is_free_period_slot(
+        day, payload.start_time, payload.end_time
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "That is a free period for the whole of Division D, so it "
+                f"cannot be taken for {batch} alone. Take it with an empty "
+                "batch to cover the whole slot."
+            ),
+        )
+
+    in_slot = db.query(models.TimetableEntry).filter(
+        models.TimetableEntry.day == day,
+        models.TimetableEntry.division == division,
+        models.TimetableEntry.start_time < payload.end_time,
+        models.TimetableEntry.end_time > payload.start_time,
+    ).all()
+
+    if in_slot and all(entry.is_break for entry in in_slot):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That period is a break and cannot be taken.",
+        )
+
+    if batch:
+        scoped = [
+            entry
+            for entry in in_slot
+            if not entry.is_break
+            and (entry.batch is None or _normalise_batch(entry.batch) == batch)
+        ]
+    else:
+        scoped = [
+            entry
+            for entry in in_slot
+            if not entry.is_break and entry.batch is None
+        ]
+
+    code = (teacher.short_code or "").strip().upper()
+    if code and any(code in _faculty_tokens(entry.faculty) for entry in scoped):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You are already assigned to this period.",
+        )
+
+    existing = (
+        db.query(models.FreePeriodClaim)
+        .filter(
+            models.FreePeriodClaim.claim_date == payload.claim_date,
+            models.FreePeriodClaim.division == division,
+            models.FreePeriodClaim.start_time == payload.start_time,
+            models.FreePeriodClaim.batch == batch,
+        )
+        .first()
+    )
+    if existing is not None:
+        if existing.teacher_id == teacher.id:
+            return existing
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Another teacher already claimed this class group",
+        )
+
+    replaced = next(
+        (
+            (entry.subject or "").strip()
+            for entry in sorted(scoped, key=lambda item: item.start_time)
+            if (entry.subject or "").strip()
+        ),
+        None,
+    )
+    subject = payload.subject or replaced
+
+    # Who the sheet had in this period. This is what makes the change an
+    # override: the printed teacher is told their class was taken, and the
+    # students are told who replaced them. Resolved from the grid itself, so a
+    # faculty code with no account behind it is still named honestly.
+    by_code = _faculty_teacher_map(db)
+    printed = [entry for entry in scoped if (entry.subject or "").strip()]
+    replaced_label, _replaced_code = _printed_teachers_for(printed, by_code)
+    replaced_ids: list[int] = []
+    for entry in printed:
+        for token in re.findall(r"[A-Z0-9]+", (entry.faculty or "").upper()):
+            account = by_code.get(token)
+            if account is None or account.id == teacher.id:
+                continue
+            if account.id not in replaced_ids:
+                replaced_ids.append(account.id)
+
+    row = models.FreePeriodClaim(
+        teacher_id=teacher.id,
+        claim_date=payload.claim_date,
+        day=day,
+        start_time=payload.start_time,
+        end_time=payload.end_time,
+        division=division,
+        batch=batch,
+        subject=subject,
+        created_at=datetime.utcnow(),
+    )
+    db.add(row)
+
+    audience = _approved_students(db, division=division, batch=batch)
+    who = (teacher.short_code or "").strip().upper() or teacher.name
+    start_label = _clock_face(payload.start_time)
+    end_label = _clock_face(payload.end_time)
+    when = f"{start_label} - {end_label}"
+
+    # Both sides of a substitution are told: the students now attending this
+    # teacher, and the teacher whose printed class was taken. The student notice
+    # names the original teacher whenever the sheet does.
+    notice_title = "Schedule Change"
+    taken_subject = subject or replaced_label or "this period"
+    if replaced_label:
+        notice_message = (
+            f"Schedule Change: {who} will take {subject or replaced_label} "
+            f"instead of {replaced_label} at {when}"
+        )
+    else:
+        notice_message = f"Schedule Change: {who} will take {taken_subject} at {when}"
+    if batch:
+        notice_message = f"{notice_message} ({batch})"
+    _add_student_bells(db, audience, notice_title, notice_message)
+
+    teacher_title = "Class taken over"
+    teacher_message = (
+        f"Your class {taken_subject} on {payload.claim_date} at {when} "
+        f"has been taken over by {who}."
+    )
+    if replaced_ids:
+        _add_teacher_bells(
+            db,
+            replaced_ids,
+            teacher_title,
+            teacher_message,
+            kind="schedule_change",
+        )
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="That period was taken a moment ago - please refresh",
+        )
+
+    db.refresh(row)
+
+    _schedule_student_push(
+        background,
+        db,
+        [student.id for student in audience],
+        notice_title,
+        notice_message,
+        {"type": "period_taken", "claim_id": row.id},
+    )
+
+    if replaced_ids:
+        _schedule_teacher_push(
+            background,
+            db,
+            replaced_ids,
+            teacher_title,
+            teacher_message,
+            {"type": "period_taken", "claim_id": row.id},
+        )
 
     return row
 
@@ -5290,21 +5795,47 @@ def list_schedule_changes(
         models.FreePeriodClaim.id,
     ).all()
 
-    rows = [
-        AdminScheduleChangeOut(
-            id=claim.id,
-            claim_date=claim.claim_date,
-            day=claim.day,
-            time=f"{_clock_face(claim.start_time)} - {_clock_face(claim.end_time)}",
-            division=claim.division,
-            batch=claim.batch or "",
-            subject=claim.subject,
-            claimed_by_name=(claim.teacher.name if claim.teacher else "Unknown teacher"),
-            claimed_by_id=claim.teacher_id,
-            can_delete=(teacher.role == "admin" or claim.teacher_id == teacher.id),
+    # What the sheet has in each of those slots, so the portal can show a
+    # substitution as one: who the claim replaced, not just who holds it.
+    printed = (
+        db.query(models.TimetableEntry)
+        .filter(
+            models.TimetableEntry.day == _day_name(target_date),
+            models.TimetableEntry.is_break == False,  # noqa: E712
+            models.TimetableEntry.is_free_period == False,  # noqa: E712
         )
-        for claim in claims
-    ]
+        .all()
+    )
+    by_code = _faculty_teacher_map(db)
+
+    rows: list[AdminScheduleChangeOut] = []
+    for claim in claims:
+        claim_batch = _normalise_batch(claim.batch)
+        replaced = [
+            entry
+            for entry in printed
+            if entry.division == claim.division
+            and entry.start_time < claim.end_time
+            and entry.end_time > claim.start_time
+            and (not claim_batch or _normalise_batch(entry.batch) == claim_batch)
+        ]
+        replaced_name, _replaced_code = _printed_teachers_for(replaced, by_code)
+        rows.append(
+            AdminScheduleChangeOut(
+                id=claim.id,
+                claim_date=claim.claim_date,
+                day=claim.day,
+                time=f"{_clock_face(claim.start_time)} - {_clock_face(claim.end_time)}",
+                division=claim.division,
+                batch=claim.batch or "",
+                subject=claim.subject,
+                claimed_by_name=(claim.teacher.name if claim.teacher else "Unknown teacher"),
+                claimed_by_id=claim.teacher_id,
+                can_delete=(teacher.role == "admin" or claim.teacher_id == teacher.id),
+                is_override=bool(replaced),
+                replaced_teacher_name=replaced_name,
+            )
+        )
 
     return AdminScheduleChangesOut(
         date=target_date.isoformat(), count=len(rows), claims=rows
@@ -5543,6 +6074,35 @@ def _deliver_assignment_push(
         db.close()
 
 
+def _deliver_assignment_push_to_students(
+    student_ids: list[int],
+    title: str,
+    body: str,
+    data: dict,
+) -> None:
+    """Background job: resolve the recipients' device tokens, then push.
+
+    The token lookup is part of the background work, not the request: the
+    teacher's upload returns as soon as the assignment and its in-app
+    notifications are committed, and nothing here - a token-table read, Google's
+    latency or an unconfigured Firebase - can delay or fail it. The committed
+    notification rows are the durable record the bell reads.
+    """
+    if not student_ids:
+        return
+
+    db = SessionLocal()
+    try:
+        tokens = _push_tokens_for_students(db, student_ids)
+    except Exception:
+        return
+    finally:
+        db.close()
+
+    if tokens:
+        _deliver_assignment_push(tokens, title, body, data)
+
+
 @app.post(
     "/teacher/assignments/upload",
     response_model=AssignmentOut,
@@ -5731,15 +6291,16 @@ def upload_assignment(
             detail="Could not save the assignment - please try again",
         )
 
-    # Push runs after the response, so a slow or unconfigured Firebase can
-    # never delay the teacher's upload or fail it. The in-app notification rows
-    # above are already the durable record.
-    push_tokens = _push_tokens_for_students(db, recipient_ids)
-    if push_tokens:
+    # Push is queued whole - token lookup included - to run after the response,
+    # so a slow or unconfigured Firebase (or a token table read) can never delay
+    # the teacher's upload or fail it. The in-app notification rows above are
+    # already the durable record, and the push is high priority on Android so a
+    # posted assignment rings the phone immediately.
+    if recipient_ids:
         push_title, push_body = _assignment_notification_text(assignment)
         background.add_task(
-            _deliver_assignment_push,
-            push_tokens,
+            _deliver_assignment_push_to_students,
+            recipient_ids,
             push_title,
             push_body,
             {
@@ -6025,6 +6586,50 @@ def download_assignment_attachment(
 
 
 # ==================================================================
+# Teacher location (what students see in the Faculty Finder)
+# ==================================================================
+@app.get("/teacher/location", response_model=TeacherLocationOut)
+def get_my_location(
+    teacher: models.Teacher = Depends(require_teacher_or_admin),
+):
+    """This account's own location setting, and what students currently see."""
+    return TeacherLocationOut(
+        location=(teacher.manual_location or "").strip() or None,
+        show_location=bool(teacher.show_location),
+        visible_location=_visible_teacher_location(teacher),
+    )
+
+
+@app.put("/teacher/location", response_model=TeacherLocationOut)
+def update_my_location(
+    payload: TeacherLocationUpdate,
+    teacher: models.Teacher = Depends(require_teacher_or_admin),
+    db: Session = Depends(get_db),
+):
+    """Save the room/block this teacher is in, and who may see it.
+
+    Only the caller's own row is written - the id comes from the session, never
+    from the body. A field the app does not send is left alone, so the switch
+    can be flipped without resending the room. With the switch off (or the room
+    cleared) `/faculty` stops returning a location for this teacher on its very
+    next request: students are never shown a cached one.
+    """
+    if "location" in payload.model_fields_set:
+        teacher.manual_location = payload.location
+    if payload.show_location is not None:
+        teacher.show_location = bool(payload.show_location)
+
+    db.commit()
+    db.refresh(teacher)
+
+    return TeacherLocationOut(
+        location=(teacher.manual_location or "").strip() or None,
+        show_location=bool(teacher.show_location),
+        visible_location=_visible_teacher_location(teacher),
+    )
+
+
+# ==================================================================
 # Faculty Finder / Lab Finder
 # ============================================================
 @app.get("/faculty", response_model=list[FacultyOut])
@@ -6040,6 +6645,17 @@ def list_faculty(
     """
     rows = db.query(models.FacultyMember).order_by(models.FacultyMember.short_code).all()
     subjects = db.query(models.Subject).all()
+
+    # The live location a directory row shows comes from the teacher account
+    # linked to its printed code - never from the directory's own ``office``
+    # column, which is where the department's sheet says they sit. Resolved on
+    # every request, so saving (or hiding) it is visible immediately.
+    teachers_by_code = {
+        (teacher.short_code or "").strip().upper(): teacher
+        for teacher in db.query(models.Teacher)
+        .filter(models.Teacher.short_code.isnot(None))
+        .all()
+    }
 
     by_code: dict[str, list[models.Subject]] = {}
     for subject in subjects:
@@ -6075,6 +6691,9 @@ def list_faculty(
                 department=row.department,
                 email=row.email,
                 office=row.office,
+                location=_visible_teacher_location(
+                    teachers_by_code.get(row.short_code.strip().upper())
+                ),
                 phone=row.phone,
                 role_note=row.role_note,
                 is_verified=row.is_verified,

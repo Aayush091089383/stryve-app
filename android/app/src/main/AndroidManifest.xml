@@ -10,6 +10,10 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         tools:node="remove" />
+    <!-- Every screen talks to the backend (https:// tunnel) and to FCM. Plugin
+         manifests happen to declare this too, but a release build must not
+         depend on a third-party manifest for its own network access. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Assignment alerts. Android 13+ asks the student at runtime the first
          time one is raised; the in-app bell and Notifications screen work
          whether or not this is granted. -->
@@ -25,7 +29,7 @@
     <application
         android:label="Stryve"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/launcher_icon">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -209,6 +209,12 @@ class TeacherOut(BaseModel):
     # Faculty short code from the official timetable (may be NULL/unset).
     short_code: str | None = None
 
+    # The live location the teacher typed ("B-204") and whether students may
+    # see it. Returned to the owner by `/teacher/me` and `/teacher/location`;
+    # students only ever get the resolved value in `FacultyOut.location`.
+    manual_location: str | None = None
+    show_location: bool = True
+
     # The raw configurable flag and the effective permission (admins: always
     # True). No password/hash/token field exists here, on purpose.
     can_approve_registrations: bool = False
@@ -234,6 +240,35 @@ class TeacherStatusUpdate(BaseModel):
     """Admin-only activation toggle: ``{"is_active": false}`` disables an account."""
 
     is_active: bool
+
+
+class TeacherLocationUpdate(BaseModel):
+    """What a teacher may change about their published location.
+
+    Omitted fields are left untouched, so the app can flip the switch without
+    resending the room (and vice versa). A blank location clears it.
+    """
+
+    location: str | None = None
+    show_location: bool | None = None
+
+    @field_validator("location")
+    @classmethod
+    def clean_location(cls, v: str | None) -> str | None:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > 60:
+            raise ValueError("Location must be 60 characters or fewer")
+        return cleaned
+
+
+class TeacherLocationOut(BaseModel):
+    """The teacher's own location setting, plus what students would see."""
+
+    location: str | None = None
+    show_location: bool = True
+    visible_location: str | None = None
 
 
 class StudentOut(BaseModel):
@@ -302,6 +337,14 @@ class TimetableEntryOut(BaseModel):
     # "free_period" (RELM) or "break". Derived server-side from the same columns
     # the filters use.
     entry_type: str = "lecture"
+
+    # Set when a teacher claimed or took this slot for today: the subject,
+    # faculty and room above are already the claimed ones, and these fields let
+    # the app label the row instead of passing it off as the printed class.
+    is_claimed: bool = False
+    claim_id: int | None = None
+    claimed_by: str | None = None
+    claim_date: str | None = None
 
     class Config:
         from_attributes = True
@@ -788,6 +831,18 @@ class FreePeriodSlotOut(BaseModel):
     claimed: bool = False
     claim_note: str | None = None
 
+    # True when this period is printable but already has another class: the
+    # teacher may still TAKE it (the OVERRIDE action), replacing that class for
+    # the class group.
+    can_take: bool = False
+
+    # The teacher the sheet prints for this period, resolved to the account that
+    # carries the faculty code ("S P Kulkarni") with the printed code as the
+    # fallback when no account is linked to it. None for a free period, where
+    # nobody is scheduled.
+    teacher_name: str | None = None
+    teacher_code: str | None = None
+
     # True when this period is one of the sheet's free periods (RELM): a slot no
     # class group is scheduled in, which is what makes it claimable at all.
     is_free_period: bool = False
@@ -863,6 +918,13 @@ class AdminScheduleChangeOut(BaseModel):
     claimed_by_id: int
     can_delete: bool
 
+    # True when the claim replaced a printed class (a substitution) rather than
+    # filling a free period. ``replaced_teacher_name`` is who the sheet had in
+    # that period; both are derived from the timetable, so the claim row never
+    # has to store a second teacher id.
+    is_override: bool = False
+    replaced_teacher_name: Optional[str] = None
+
 
 class AdminScheduleChangesOut(BaseModel):
     """Every claim on one date, for the portal's Schedule Changes tab."""
@@ -909,6 +971,36 @@ class FreePeriodClaimRequest(BaseModel):
         return cleaned
 
 
+class TakePeriodRequest(BaseModel):
+    """A period a teacher takes over, replacing whatever is printed in it."""
+
+    day: str = ""
+    start_time: str
+    end_time: str
+    division: str = "D"
+    batch: str = ""
+    claim_date: str  # YYYY-MM-DD
+    subject: str | None = None
+
+    @field_validator("batch")
+    @classmethod
+    def valid_batch(cls, v: str) -> str:
+        cleaned = (v or "").strip().upper()
+        if cleaned and cleaned not in VALID_BATCHES:
+            raise ValueError(f"Batch must be one of {sorted(VALID_BATCHES)} or empty")
+        return cleaned
+
+    @field_validator("subject")
+    @classmethod
+    def clean_subject(cls, v: str | None) -> str | None:
+        cleaned = (v or "").strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > 60:
+            raise ValueError("Subject must be 60 characters or fewer")
+        return cleaned
+
+
 # ======================================================================
 # Faculty / lab finder
 # ======================================================================
@@ -931,6 +1023,10 @@ class FacultyOut(BaseModel):
     department: str | None
     email: str | None
     office: str | None
+    # The live location the linked teacher account publishes ("B-204").
+    # None when no account is linked, the location is empty, or the teacher has
+    # switched "Show location to students" off - students must not learn it.
+    location: str | None = None
     phone: str | None
     role_note: str | None
     is_verified: bool

@@ -25,6 +25,7 @@ import 'package:http/testing.dart';
 import 'package:stryve/home_page.dart';
 import 'package:stryve/notifications_page.dart';
 import 'package:stryve/services/api_cache.dart';
+import 'package:stryve/services/feed_events.dart';
 import 'package:stryve/services/notification_service.dart';
 import 'package:stryve/student.dart';
 import 'package:stryve/utils/glass_container.dart';
@@ -283,6 +284,65 @@ void main() {
 
       expect(api.calls, contains('PUT /notifications/read-all'));
       expect(bellBadge(tester).isLabelVisible, isFalse);
+    });
+
+    testWidgets('a feed event refreshes the badge immediately', (tester) async {
+      final api = NotificationApi(
+        feed: [
+          notificationRow(
+            id: 1,
+            message: 'New assignment uploaded: Maths',
+            isRead: true,
+          ),
+        ],
+      );
+
+      await pumpHome(tester, api);
+      expect(bellBadge(tester).isLabelVisible, isFalse);
+
+      // What a foreground push (or an upload made in this app) does.
+      api.rows = [
+        notificationRow(id: 2, message: 'New assignment uploaded: Physics'),
+      ];
+      FeedEvents.notifyChanged();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(bellBadge(tester).isLabelVisible, isTrue);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home_bell_badge')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+      // The refresh is silent: no second tray alert for a row the push named.
+      expect(api.calls.where((call) => call == 'GET /notifications').length, 2);
+    });
+
+    testWidgets('coming back to the app refreshes the badge', (tester) async {
+      final api = NotificationApi(
+        feed: [
+          notificationRow(
+            id: 1,
+            message: 'New assignment uploaded: Maths',
+            isRead: true,
+          ),
+        ],
+      );
+
+      await pumpHome(tester, api);
+      expect(bellBadge(tester).isLabelVisible, isFalse);
+
+      api.rows = [
+        notificationRow(id: 5, message: 'New assignment uploaded: Physics'),
+      ];
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(bellBadge(tester).isLabelVisible, isTrue);
     });
   });
 

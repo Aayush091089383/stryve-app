@@ -10,19 +10,19 @@ import 'teacher_models.dart';
 import 'utils/glass_container.dart';
 import 'utils/teacher_api.dart';
 
-/// Claim Free Period.
+/// Claim Free Period / take over a class.
 ///
 /// Every slot shown here was computed by the backend from the official Division
-/// D timetable AND the teacher's verified assignments: a period the teacher
-/// teaches is never offered, a period in which any batch of the division has
-/// class is never offered as "whole division", a period another teacher is
-/// assigned to is not offered, and a period another teacher has already claimed
-/// for that class group is reported as taken. The claim itself is re-validated
-/// server-side.
+/// D timetable AND the teacher's verified assignments. Two actions are offered:
+/// CLAIM fills one of the sheet's free periods ("RELM"), and OVERRIDE replaces a
+/// printed lecture another teacher is assigned to - after a confirmation, because
+/// it takes their class. A period this teacher already teaches, and a class group
+/// another teacher has already claimed, is offered by neither. Everything is
+/// re-validated server-side, which is what actually enforces the rules.
 ///
-/// The five periods the sheet prints as free periods ("RELM") appear here as
-/// "Free period" and are offered, unclaimed, to any teacher whose account is
-/// verified against the timetable. They are never shown to students.
+/// The five periods the sheet prints as free periods appear here as "Free
+/// period" and are offered, unclaimed, to any active teacher account. They are
+/// never shown to students.
 class ClaimFreePeriodPage extends StatefulWidget {
   const ClaimFreePeriodPage({super.key, this.authService, this.client});
 
@@ -134,7 +134,11 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
     }
   }
 
-  Future<void> _claim(FreePeriodSlot slot, int index) async {
+  Future<void> _claim(
+    FreePeriodSlot slot,
+    int index, {
+    bool isOverride = false,
+  }) async {
     if (_claimingSlotIndex != null) return;
 
     final token = await _authService.getToken();
@@ -158,6 +162,9 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
               'division': 'D',
               'batch': slot.batch,
               'claim_date': _dateIso,
+              // An override keeps the printed subject: the point is to teach
+              // the class that is already scheduled, not to invent a new one.
+              'subject': isOverride ? slot.subject : null,
             }),
           )
           .timeout(kTeacherRequestTimeout);
@@ -166,7 +173,9 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
 
       if (response.statusCode == 201) {
         _showSnackBar(
-          'Claimed ${slot.time} (${slot.batchLabel})',
+          isOverride
+              ? 'Took over ${slot.time} (${slot.batchLabel})'
+              : 'Claimed ${slot.time} (${slot.batchLabel})',
           color: GlassColors.success,
         );
         await _load(isRefresh: true);
@@ -183,6 +192,23 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
     } finally {
       if (mounted) setState(() => _claimingSlotIndex = null);
     }
+  }
+
+  /// Confirms, then takes over a class another teacher is printed against.
+  ///
+  /// An override is destructive for the other teacher - their printed lecture
+  /// is replaced and both they and the students are notified - so it is never
+  /// one tap. The backend re-validates everything the confirmation promised.
+  Future<void> _override(FreePeriodSlot slot, int index) async {
+    if (_claimingSlotIndex != null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => _OverrideDialog(slot: slot),
+    );
+    if (!mounted || confirmed != true) return;
+
+    await _claim(slot, index, isOverride: true);
   }
 
   Future<void> _release(FreePeriodClaim claim) async {
@@ -369,9 +395,14 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
   }
 
   List<Widget> _buildAvailability(FreePeriodAvailability availability) {
-    final eligible = availability.eligible;
+    // Every period the teacher can act on: the sheet's free periods (CLAIM) and
+    // printed classes another teacher holds (OVERRIDE). A period somebody else
+    // already claimed, or one this teacher teaches, stays unavailable.
+    final actionable = availability.slots
+        .where((slot) => slot.eligible || slot.canTake)
+        .toList();
     final unavailable = availability.slots
-        .where((slot) => !slot.eligible)
+        .where((slot) => !slot.eligible && !slot.canTake)
         .toList();
 
     return [
@@ -443,7 +474,7 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
               border: Border.all(color: GlassColors.borderOf(context)),
             ),
             child: Text(
-              '${eligible.length} available',
+              '${actionable.length} available',
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -454,7 +485,7 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
         ],
       ),
       const SizedBox(height: 12),
-      if (eligible.isEmpty)
+      if (actionable.isEmpty)
         GlassContainer(
           width: double.infinity,
           padding: const EdgeInsets.all(24),
@@ -463,7 +494,7 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
           opacity: 0.6,
           borderOpacity: 0.3,
           child: Text(
-            'No free period is available for your classes on this date.',
+            'No period is available for your classes on this date.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
@@ -472,7 +503,7 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
           ),
         )
       else
-        ...eligible.asMap().entries.map((entry) {
+        ...actionable.asMap().entries.map((entry) {
           final slot = entry.value;
           final isClaiming = _claimingSlotIndex == entry.key;
           return Padding(
@@ -484,58 +515,84 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
               blurStrength: 15,
               opacity: 0.75,
               borderOpacity: 0.4,
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Row(
+                              children: [
+                                Text(
+                                  slot.time,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                    color: GlassColors.headingOf(context),
+                                  ),
+                                ),
+                                if (slot.isFreePeriod) ...[
+                                  const SizedBox(width: 8),
+                                  _slotBadge('Free period'),
+                                ] else if ((slot.subject ?? '').isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  _slotBadge(slot.subject!),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
                             Text(
-                              slot.time,
+                              '${slot.day} • ${slot.batchLabel}',
                               style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: GlassColors.headingOf(context),
+                                fontSize: 13,
+                                color: GlassColors.secondaryTextOf(context),
                               ),
                             ),
-                            if (slot.isFreePeriod) ...[
-                              const SizedBox(width: 8),
-                              _slotBadge('Free period'),
-                            ],
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${slot.day} • ${slot.batchLabel}',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: GlassColors.secondaryTextOf(context),
+                      ),
+                      SizedBox(
+                        width: 110,
+                        child: GlassButton(
+                          onPressed: isClaiming
+                              ? null
+                              : () => slot.isOverride
+                                    ? _override(slot, entry.key)
+                                    : _claim(slot, entry.key),
+                          height: 42,
+                          borderRadius: 12,
+                          isLoading: isClaiming,
+                          disabled: isClaiming,
+                          child: Text(
+                            slot.isOverride ? 'OVERRIDE' : 'CLAIM',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  SizedBox(
-                    width: 110,
-                    child: GlassButton(
-                      onPressed: isClaiming
-                          ? null
-                          : () => _claim(slot, entry.key),
-                      height: 42,
-                      borderRadius: 12,
-                      isLoading: isClaiming,
-                      disabled: isClaiming,
-                      child: const Text(
-                        'CLAIM',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                  // A printed class belongs to somebody: say who, and say what
+                  // the button does, before the teacher commits to it.
+                  if (slot.isOverride) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      slot.currentTeacherLabel.isEmpty
+                          ? 'This period already has a class scheduled. '
+                                'Claiming it will replace their lecture.'
+                          : 'Currently taught by ${slot.currentTeacherLabel}. '
+                                'Claiming this will replace their lecture.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: GlassColors.warning,
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -718,6 +775,64 @@ class _ClaimFreePeriodPageState extends State<ClaimFreePeriodPage> {
               ),
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// Confirmation for taking a class over from the teacher the sheet prints.
+///
+/// It states who holds the period and what the takeover does to them before
+/// offering the destructive button, so OVERRIDE can never be an accident.
+class _OverrideDialog extends StatelessWidget {
+  const _OverrideDialog({required this.slot});
+
+  final FreePeriodSlot slot;
+
+  @override
+  Widget build(BuildContext context) {
+    final teacher = slot.currentTeacherLabel;
+
+    return AlertDialog(
+      title: const Text('Take over this class?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${slot.day} • ${slot.time} • ${slot.batchLabel}'),
+          const SizedBox(height: 12),
+          Text(
+            teacher.isEmpty
+                ? 'This period already has a class scheduled.'
+                : '$teacher is currently scheduled for ${slot.subject ?? 'this period'}.',
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Are you sure you want to take over this class? Their lecture will '
+            'be replaced and both the teacher and the students will be notified.',
+          ),
+          if (slot.subject != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Students will see ${slot.subject} with you instead.',
+              style: TextStyle(
+                fontSize: 12,
+                color: GlassColors.secondaryTextOf(context),
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          key: const Key('confirm_override'),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('OVERRIDE'),
+        ),
       ],
     );
   }

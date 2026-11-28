@@ -13,6 +13,7 @@ import 'teacher_announcements_page.dart';
 import 'teacher_approvals_page.dart';
 import 'teacher_assignments_page.dart';
 import 'teacher_attendance_page.dart';
+import 'teacher_location_page.dart';
 import 'teacher_login_page.dart';
 import 'teacher_management_page.dart';
 import 'teacher_models.dart';
@@ -482,6 +483,25 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
     );
   }
 
+  /// Opens the teacher's own location screen: the room/block students see in
+  /// the Faculty Finder, and the switch that hides it.
+  Future<void> _openTeacherLocation() async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TeacherLocationPage(
+          authService: _authService,
+          client: widget.client,
+        ),
+      ),
+    );
+
+    if (saved != true || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Location updated')));
+  }
+
   void _openClaimFreePeriod() {
     Navigator.push(
       context,
@@ -849,6 +869,15 @@ class _TeacherPanelPageState extends State<TeacherPanelPage> {
                     ? 'Claim a period in which your class group is free.'
                     : '${upcomingClaims.length} period(s) already claimed.',
                 onTap: _openClaimFreePeriod,
+              ),
+              const SizedBox(height: 12),
+              _buildActionCard(
+                icon: Icons.place_outlined,
+                title: 'My Location',
+                subtitle:
+                    'Set the room or block you are in and choose whether '
+                    'students can see it.',
+                onTap: _openTeacherLocation,
               ),
               const SizedBox(height: 12),
               _buildActionCard(
